@@ -1,7 +1,8 @@
-﻿@page "/"
+﻿@page "/home"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
 
 <PageTitle>Home</PageTitle>
 
-<h1>Hello, world!</h1>
-
-Welcome to your new app.
+<h3>Home</h3>
+<p>Ya inició sesión.</p>

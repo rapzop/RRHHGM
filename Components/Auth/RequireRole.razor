@@ -1,0 +1,40 @@
+﻿@using Microsoft.AspNetCore.WebUtilities
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager Nav
+
+@if (_allowed)
+{
+    @ChildContent
+}
+
+@code {
+    [Parameter] public string Roles { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool _allowed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = state.User;
+
+        // Si no hay sesión -> login con returnUrl
+        if (user.Identity?.IsAuthenticated != true)
+        {
+            var returnUrl = "/" + Nav.ToBaseRelativePath(Nav.Uri).TrimStart('/');
+            var url = QueryHelpers.AddQueryString("/", "returnUrl", returnUrl);
+            Nav.NavigateTo(url, forceLoad: true);
+            return;
+        }
+
+        // Validación por rol
+        var roles = (Roles ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        _allowed = roles.Length == 0 || roles.Any(r => user.IsInRole(r));
+
+        // Si hay sesión pero no tiene rol -> not authorized
+        if (!_allowed)
+            Nav.NavigateTo("/not-authorized", forceLoad: true);
+    }
+}

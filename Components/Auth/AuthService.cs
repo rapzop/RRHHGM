@@ -1,0 +1,52 @@
+﻿using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.EntityFrameworkCore;
+using RRHHGM.Data;
+
+namespace RRHHGM.Components.Auth;
+
+public sealed class AuthService
+{
+    private readonly RRHHContext _db;
+    private readonly CustomAuthStateProvider _authStateProvider;
+
+    public AuthService(RRHHContext db, AuthenticationStateProvider authStateProvider)
+    {
+        _db = db;
+        _authStateProvider = (CustomAuthStateProvider)authStateProvider;
+    }
+
+    public async Task<(bool Ok, string? Error, string? Rol)> LoginAsync(string username, string password)
+    {
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+            return (false, "Debe ingresar usuario y contraseña.", null);
+
+        var user = await _db.Usuarios
+            .Include(u => u.RolIdrolcolaboradorNavigation)
+            .FirstOrDefaultAsync(u => u.NombreUsuario == username);
+
+        if (user is null)
+            return (false, "Usuario no encontrado.", null);
+
+        // Password normal (simple) para proyecto académico
+        if (user.Contrasena != password)
+            return (false, "Contraseña incorrecta.", null);
+
+        var rolNombre = user.RolIdrolcolaboradorNavigation?.NombreRol ?? "Colaborador";
+
+        // SOLO 2 roles: Admin y Colaborador
+        if (rolNombre.Equals("Supervisor", StringComparison.OrdinalIgnoreCase))
+            rolNombre = "Colaborador";
+
+        await _authStateProvider.SignInAsync(new UserSession
+        {
+            IdUsuario = user.Idusuario,
+            NombreUsuario = user.NombreUsuario,
+            Rol = rolNombre,
+            RolId = user.RolIdrolcolaborador
+        });
+
+        return (true, null, rolNombre);
+    }
+
+    public Task LogoutAsync() => _authStateProvider.SignOutAsync();
+}

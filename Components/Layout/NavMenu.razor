@@ -1,0 +1,49 @@
+﻿@using System.Security.Claims
+@using Microsoft.AspNetCore.Components.Authorization
+@inject RRHHGM.Components.Auth.AuthService AuthService
+@inject NavigationManager Nav
+
+<AuthorizeView>
+    <Authorized Context="auth">
+        <div class="navbox">
+            <div class="nav-brand">
+                <div class="brand-title">RRHHGM</div>
+                <div class="brand-sub">Gestión de Recursos Humanos</div>
+            </div>
+
+            <div class="nav-user">
+                <div class="nav-name">@auth.User.Identity?.Name</div>
+                <div class="nav-role">@auth.User.FindFirst(ClaimTypes.Role)?.Value</div>
+            </div>
+
+            <nav class="nav-links">
+                <AuthorizeView Roles="Admin">
+                    <Authorized>
+                        <NavLink class="nav-link" href="/admin" Match="NavLinkMatch.All">🏠 Inicio Admin</NavLink>
+                        <NavLink class="nav-link" href="/admin/usuarios">👤 Usuarios</NavLink>
+                        <NavLink class="nav-link" href="/admin/bitacora">📋 Bitácora</NavLink>
+                    </Authorized>
+                </AuthorizeView>
+
+                <AuthorizeView Roles="Colaborador">
+                    <Authorized>
+                        <NavLink class="nav-link" href="/colaborador" Match="NavLinkMatch.All">🏠 Inicio Colaborador</NavLink>
+                        <NavLink class="nav-link" href="/colaborador/permisos">📝 Permisos</NavLink>
+                        <NavLink class="nav-link" href="/colaborador/vacaciones">🏖️ Vacaciones</NavLink>
+                        <NavLink class="nav-link" href="/colaborador/horas-extras">⏱️ Horas Extra</NavLink>
+                    </Authorized>
+                </AuthorizeView>
+            </nav>
+
+            <button type="button" class="nav-logout" @onclick="LogoutAsync">Cerrar sesión</button>
+        </div>
+    </Authorized>
+</AuthorizeView>
+
+@code {
+    private async Task LogoutAsync()
+    {
+        await AuthService.LogoutAsync();
+        Nav.NavigateTo("/", forceLoad: true);
+    }
+}

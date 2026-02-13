@@ -1,9 +1,20 @@
 ﻿@inherits LayoutComponentBase
 
-@Body
+<div class="rrhh-shell">
+    <aside class="rrhh-sidebar">
+        <NavMenu />
+    </aside>
 
-<div id="blazor-error-ui" data-nosnippet>
-    An unhandled error has occurred.
-    <a href="." class="reload">Reload</a>
-    <span class="dismiss">🗙</span>
+    <section class="rrhh-main">
+        <header class="rrhh-topbar">
+            <div class="rrhh-brand">
+                <div class="rrhh-brand-title">RRHHGM</div>
+                <div class="rrhh-brand-subtitle">Gestión de Recursos Humanos</div>
+            </div>
+        </header>
+
+        <main class="rrhh-content">
+            @Body
+        </main>
+    </section>
 </div>

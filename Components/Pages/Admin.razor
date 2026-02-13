@@ -1,0 +1,7 @@
+﻿@page "/admin"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+
+<RequireRole Roles="Admin">
+    <h3>Menú Admin</h3>
+    <p>Bienvenido/a. Aquí va el menú completo de administración.</p>
+</RequireRole>

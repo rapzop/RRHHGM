@@ -1,0 +1,140 @@
+﻿@page "/"
+@rendermode InteractiveServer
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.WebUtilities
+@using RRHHGM.Components.Layout
+@layout EmptyLayout
+@inject RRHHGM.Components.Auth.AuthService AuthService
+@inject NavigationManager Nav
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>Login</PageTitle>
+
+<div class="login-page">
+    <div class="login-card">
+        <div class="login-header">
+            <h1>RRHHGM</h1>
+            <p>Gestión de Recursos Humanos</p>
+        </div>
+
+        @if (_uiErrors.Count > 0)
+        {
+            <div class="login-alert">
+                <ul>
+                    @foreach (var err in _uiErrors)
+                    {
+                        <li>@err</li>
+                    }
+                </ul>
+            </div>
+        }
+
+        <EditForm EditContext="_editContext" OnSubmit="HandleSubmitAsync">
+            <DataAnnotationsValidator />
+
+            <div class="login-field">
+                <label>Usuario</label>
+                <InputText class="login-input" @bind-Value="_model.Username" />
+            </div>
+
+            <div class="login-field">
+                <label>Contraseña</label>
+                <InputText class="login-input" @bind-Value="_model.Password" type="password" />
+            </div>
+
+            <button class="login-btn" type="submit">Ingresar</button>
+        </EditForm>
+
+        <div class="login-footer">© 2026 RRHHGM</div>
+    </div>
+</div>
+
+@code {
+    private readonly LoginModel _model = new();
+    private EditContext _editContext = default!;
+    private readonly List<string> _uiErrors = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _editContext = new EditContext(_model);
+
+        // ✅ Apenas el usuario escribe, se limpian los errores (queda más “pro”)
+        _editContext.OnFieldChanged += (_, __) =>
+        {
+            if (_uiErrors.Count > 0)
+            {
+                _uiErrors.Clear();
+                _ = InvokeAsync(StateHasChanged);
+            }
+        };
+
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated == true)
+        {
+            NavigateByRole(state.User);
+        }
+    }
+
+    private async Task HandleSubmitAsync()
+    {
+        _uiErrors.Clear();
+
+        var isValid = _editContext.Validate();
+        if (!isValid)
+        {
+            // ✅ Required y cualquier validación salen en la MISMA cajita roja
+            _uiErrors.AddRange(_editContext.GetValidationMessages().Distinct());
+            return;
+        }
+
+        var (ok, error, rol) = await AuthService.LoginAsync(_model.Username, _model.Password);
+
+        if (!ok)
+        {
+            _uiErrors.Add(error ?? "No se pudo iniciar sesión.");
+            return;
+        }
+
+        // Respeta returnUrl si existe (siempre local)
+        var uri = Nav.ToAbsoluteUri(Nav.Uri);
+        var q = QueryHelpers.ParseQuery(uri.Query);
+        var returnUrl = q.TryGetValue("returnUrl", out var v) ? v.ToString() : null;
+
+        if (!string.IsNullOrWhiteSpace(returnUrl) && returnUrl.StartsWith("/"))
+        {
+            Nav.NavigateTo(returnUrl, replace: true);
+            return;
+        }
+
+        // ✅ Solo 2 roles: Admin / Colaborador
+        if (string.Equals(rol, "Admin", StringComparison.OrdinalIgnoreCase))
+        {
+            Nav.NavigateTo("/admin", replace: true);
+            return;
+        }
+
+        Nav.NavigateTo("/colaborador", replace: true);
+    }
+
+    private void NavigateByRole(System.Security.Claims.ClaimsPrincipal user)
+    {
+        var role = user.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "";
+        if (role.Equals("Admin", StringComparison.OrdinalIgnoreCase))
+        {
+            Nav.NavigateTo("/admin", replace: true);
+            return;
+        }
+
+        Nav.NavigateTo("/colaborador", replace: true);
+    }
+
+    private sealed class LoginModel
+    {
+        [Required(ErrorMessage = "Debe ingresar el usuario.")]
+        public string Username { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Debe ingresar la contraseña.")]
+        public string Password { get; set; } = string.Empty;
+    }
+}

@@ -1,0 +1,19 @@
+﻿@inject NavigationManager Nav
+
+@code {
+    protected override void OnInitialized()
+    {
+        var current = Nav.ToAbsoluteUri(Nav.Uri);
+
+        // Se redirige al login guardando a dónde quería ir (returnUrl)
+        var returnUrl = current.PathAndQuery;
+        var target = $"/?returnUrl={Uri.EscapeDataString(returnUrl)}";
+
+        // Se evita loop si ya está en el login con returnUrl
+        if (!string.Equals(current.PathAndQuery, "/", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(current.PathAndQuery, target, StringComparison.OrdinalIgnoreCase))
+        {
+            Nav.NavigateTo(target, replace: true);
+        }
+    }
+}
