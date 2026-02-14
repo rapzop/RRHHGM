@@ -1,0 +1,6 @@
+﻿@page "/notificaciones"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin,Colaborador")]
+
+<h3>Notificaciones</h3>
+<p>Aquí se listarán respuestas del sistema: aprobaciones/rechazos de vacaciones, permisos, horas extra e incapacidades.</p>

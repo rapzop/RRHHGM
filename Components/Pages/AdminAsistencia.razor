@@ -1,0 +1,134 @@
+﻿@page "/admin/asistencia"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+
+@using Microsoft.AspNetCore.Components.Authorization
+@using RRHHGM.Components.Asistencia
+
+@inject AuthenticationStateProvider AuthStateProvider
+@inject AsistenciaService AsistenciaService
+@inject RRHHGM.Components.Auth.AuthService AuthService
+@inject NavigationManager Nav
+
+<h3>Control de Asistencia</h3>
+<p>Use los botones para marcar su hora de entrada y salida.</p>
+
+@if (!string.IsNullOrWhiteSpace(_mensaje))
+{
+    <div class="alert @(_mensajeOk ? "alert-success" : "alert-danger")">
+        @_mensaje
+    </div>
+}
+
+<div style="display:flex; gap:12px; margin: 14px 0;">
+    <button class="btn btn-primary"
+            @onclick="MarcarEntradaAsync"
+            disabled="@_tieneEntradaHoy">
+        Marcar entrada
+    </button>
+
+    <button class="btn btn-success"
+            @onclick="MarcarSalidaAsync"
+            disabled="@(!_tieneEntradaHoy || _tieneSalidaHoy)">
+        Marcar salida
+    </button>
+</div>
+
+<table class="table">
+    <thead>
+        <tr>
+            <th>Fecha/Hora</th>
+            <th>Tipo</th>
+        </tr>
+    </thead>
+    <tbody>
+        @if (_marcas.Count == 0)
+        {
+            <tr>
+                <td colspan="2">Sin marcas todavía</td>
+            </tr>
+        }
+        else
+        {
+            @foreach (var m in _marcas)
+            {
+                <tr>
+                    <td>@m.FechaHora.ToString("dd/MM/yyyy HH:mm:ss")</td>
+                    <td>@m.Tipo</td>
+                </tr>
+            }
+        }
+    </tbody>
+</table>
+
+@code {
+    private bool _tieneEntradaHoy;
+    private bool _tieneSalidaHoy;
+    private List<MarcaAsistenciaDto> _marcas = new();
+
+    private string? _mensaje;
+    private bool _mensajeOk;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        var username = state.User.Identity?.Name ?? "";
+
+        var estado = await AsistenciaService.GetEstadoHoyAsync(username);
+        _tieneEntradaHoy = estado.TieneEntrada;
+        _tieneSalidaHoy = estado.TieneSalida;
+        _marcas = estado.Marcas.ToList();
+    }
+
+    private async Task MarcarEntradaAsync()
+    {
+        _mensaje = null;
+
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        var username = state.User.Identity?.Name ?? "";
+
+        var (ok, error, estado) = await AsistenciaService.MarcarEntradaAsync(username);
+
+        _mensajeOk = ok;
+        _mensaje = ok ? "Entrada registrada." : error;
+
+        if (estado is not null)
+        {
+            _tieneEntradaHoy = estado.TieneEntrada;
+            _tieneSalidaHoy = estado.TieneSalida;
+            _marcas = estado.Marcas.ToList();
+        }
+    }
+
+    private async Task MarcarSalidaAsync()
+    {
+        _mensaje = null;
+
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        var username = state.User.Identity?.Name ?? "";
+
+        var (ok, error, estado) = await AsistenciaService.MarcarSalidaAsync(username);
+
+        _mensajeOk = ok;
+        _mensaje = ok ? "Salida registrada. Se cerrará la sesión." : error;
+
+        if (estado is not null)
+        {
+            _tieneEntradaHoy = estado.TieneEntrada;
+            _tieneSalidaHoy = estado.TieneSalida;
+            _marcas = estado.Marcas.ToList();
+        }
+
+        // Este comportamiento asegura que, al marcar salida, ya no se use el sistema en la sesión actual.
+        if (ok)
+        {
+            await AuthService.LogoutAsync();
+            Nav.NavigateTo("/", forceLoad: true);
+        }
+    }
+}

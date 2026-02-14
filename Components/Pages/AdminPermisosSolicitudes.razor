@@ -1,0 +1,6 @@
+﻿@page "/admin/permisos/solicitudes"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+
+<h3>Solicitudes de Permisos</h3>
+<p>Aprobar/rechazar permisos (con/sin goce) y notificar.</p>

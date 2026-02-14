@@ -3,11 +3,12 @@ using Microsoft.EntityFrameworkCore;
 using RRHHGM.Components;
 using RRHHGM.Components.Auth;
 using RRHHGM.Data;
+using RRHHGM.Components.Asistencia;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
-
+builder.Services.AddScoped<AsistenciaService>();
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
@@ -18,7 +19,9 @@ builder.Services.AddAuthorizationCore();
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<AuthenticationStateProvider, CustomAuthStateProvider>();
 builder.Services.AddScoped<AuthService>();
-
+//Asistencia
+builder.Services.AddScoped<RRHHGM.Components.Asistencia.AsistenciaService>();
+//
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
