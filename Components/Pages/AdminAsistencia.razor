@@ -2,133 +2,244 @@
 @rendermode InteractiveServer
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 
-@using Microsoft.AspNetCore.Components.Authorization
-@using RRHHGM.Components.Asistencia
-
+@using System.Security.Claims
 @inject AuthenticationStateProvider AuthStateProvider
-@inject AsistenciaService AsistenciaService
-@inject RRHHGM.Components.Auth.AuthService AuthService
-@inject NavigationManager Nav
+@inject RRHHGM.Components.Asistencia.AsistenciaService AsistenciaService
 
-<h3>Control de Asistencia</h3>
-<p>Use los botones para marcar su hora de entrada y salida.</p>
+<PageTitle>Asistencia</PageTitle>
 
-@if (!string.IsNullOrWhiteSpace(_mensaje))
-{
-    <div class="alert @(_mensajeOk ? "alert-success" : "alert-danger")">
-        @_mensaje
+<div class="asistencia-page">
+    <div class="asistencia-head">
+        <div>
+            <h2 class="asistencia-title">Control de Asistencia</h2>
+            <p class="asistencia-subtitle">Marque su hora de entrada y salida. Las marcas se guardan en la BD.</p>
+        </div>
+
+        <div class="asistencia-badges">
+            <span class="asistencia-badge @( _estado?.TieneEntrada == true ? "ok" : "warn")">
+                Entrada: @(_estado?.TieneEntrada == true ? "Marcada" : "Pendiente")
+            </span>
+            <span class="asistencia-badge @( _estado?.TieneSalida == true ? "ok" : "warn")">
+                Salida: @(_estado?.TieneSalida == true ? "Marcada" : "Pendiente")
+            </span>
+        </div>
     </div>
-}
 
-<div style="display:flex; gap:12px; margin: 14px 0;">
-    <button class="btn btn-primary"
-            @onclick="MarcarEntradaAsync"
-            disabled="@_tieneEntradaHoy">
-        Marcar entrada
-    </button>
+    @if (!string.IsNullOrWhiteSpace(_uiMsg))
+    {
+        <div class="asistencia-alert @(_uiMsgType)">
+            @_uiMsg
+        </div>
+    }
 
-    <button class="btn btn-success"
-            @onclick="MarcarSalidaAsync"
-            disabled="@(!_tieneEntradaHoy || _tieneSalidaHoy)">
-        Marcar salida
-    </button>
+    <div class="asistencia-actions">
+        <button class="asist-btn primary"
+                disabled="@(!_ready || _estado?.TieneEntrada == true || _busy)"
+                @onclick="MarcarEntradaAsync">
+            ⏱️ Marcar entrada
+        </button>
+
+        <button class="asist-btn success"
+                disabled="@(!_ready || _estado?.TieneEntrada != true || _estado?.TieneSalida == true || _busy)"
+                @onclick="MarcarSalidaAsync">
+            ✅ Marcar salida
+        </button>
+
+        <button class="asist-btn ghost"
+                disabled="@(!_ready || _busy)"
+                @onclick="CargarEstadoAsync">
+            🔄 Actualizar
+        </button>
+    </div>
+
+    <div class="asistencia-grid">
+        <div class="asistencia-card">
+            <div class="asistencia-card-title">Resumen de hoy</div>
+
+            <div class="asistencia-kv">
+                <div class="k">Última entrada</div>
+                <div class="v">@(_ultimaEntrada ?? "—")</div>
+
+                <div class="k">Última salida</div>
+                <div class="v">@(_ultimaSalida ?? "—")</div>
+            </div>
+        </div>
+
+        <div class="asistencia-card">
+            <div class="asistencia-card-title">Marcas del día</div>
+
+            @if (_estado is null || _estado.Marcas.Count == 0)
+            {
+                <div class="asistencia-empty">Sin marcas todavía.</div>
+            }
+            else
+            {
+                <div class="asistencia-table-wrap">
+                    <table class="asistencia-table">
+                        <thead>
+                            <tr>
+                                <th>Fecha/Hora</th>
+                                <th>Tipo</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var m in _estado.Marcas.OrderByDescending(x => x.FechaHora))
+                            {
+                                <tr>
+                                    <td>@m.FechaHora.ToString("dd/MM/yyyy HH:mm:ss")</td>
+                                    <td>
+                                        <span class="asistencia-tag @(m.Tipo.Equals("Entrada", StringComparison.OrdinalIgnoreCase) ? "in" : "out")">
+                                            @m.Tipo
+                                        </span>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
 </div>
 
-<table class="table">
-    <thead>
-        <tr>
-            <th>Fecha/Hora</th>
-            <th>Tipo</th>
-        </tr>
-    </thead>
-    <tbody>
-        @if (_marcas.Count == 0)
-        {
-            <tr>
-                <td colspan="2">Sin marcas todavía</td>
-            </tr>
-        }
-        else
-        {
-            @foreach (var m in _marcas)
-            {
-                <tr>
-                    <td>@m.FechaHora.ToString("dd/MM/yyyy HH:mm:ss")</td>
-                    <td>@m.Tipo</td>
-                </tr>
-            }
-        }
-    </tbody>
-</table>
-
 @code {
-    private bool _tieneEntradaHoy;
-    private bool _tieneSalidaHoy;
-    private List<MarcaAsistenciaDto> _marcas = new();
+    private string? _username;
+    private bool _ready;
+    private bool _busy;
 
-    private string? _mensaje;
-    private bool _mensajeOk;
+    private RRHHGM.Components.Asistencia.EstadoAsistenciaDto? _estado;
+
+    private string? _uiMsg;
+    private string _uiMsgType = "info"; // info | ok | err
+
+    private string? _ultimaEntrada;
+    private string? _ultimaSalida;
 
     protected override async Task OnInitializedAsync()
     {
-        await CargarAsync();
+        await LoadUserAsync();
+        await CargarEstadoAsync();
     }
 
-    private async Task CargarAsync()
+    private async Task LoadUserAsync()
     {
         var state = await AuthStateProvider.GetAuthenticationStateAsync();
-        var username = state.User.Identity?.Name ?? "";
+        _username = state.User.FindFirst(ClaimTypes.Name)?.Value
+                    ?? state.User.Identity?.Name;
 
-        var estado = await AsistenciaService.GetEstadoHoyAsync(username);
-        _tieneEntradaHoy = estado.TieneEntrada;
-        _tieneSalidaHoy = estado.TieneSalida;
-        _marcas = estado.Marcas.ToList();
+        _ready = !string.IsNullOrWhiteSpace(_username);
+        if (!_ready)
+        {
+            _uiMsgType = "err";
+            _uiMsg = "No se pudo obtener el usuario actual.";
+        }
+    }
+
+    private async Task CargarEstadoAsync()
+    {
+        if (!_ready || string.IsNullOrWhiteSpace(_username)) return;
+
+        _busy = true;
+        _uiMsg = null;
+
+        try
+        {
+            _estado = await AsistenciaService.GetEstadoHoyAsync(_username);
+            CalcularResumen();
+        }
+        catch (Exception ex)
+        {
+            _uiMsgType = "err";
+            _uiMsg = $"Error cargando asistencia: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 
     private async Task MarcarEntradaAsync()
     {
-        _mensaje = null;
+        if (!_ready || string.IsNullOrWhiteSpace(_username)) return;
 
-        var state = await AuthStateProvider.GetAuthenticationStateAsync();
-        var username = state.User.Identity?.Name ?? "";
+        _busy = true;
+        _uiMsg = null;
 
-        var (ok, error, estado) = await AsistenciaService.MarcarEntradaAsync(username);
-
-        _mensajeOk = ok;
-        _mensaje = ok ? "Entrada registrada." : error;
-
-        if (estado is not null)
+        try
         {
-            _tieneEntradaHoy = estado.TieneEntrada;
-            _tieneSalidaHoy = estado.TieneSalida;
-            _marcas = estado.Marcas.ToList();
+            var (ok, error, estado) = await AsistenciaService.MarcarEntradaAsync(_username);
+
+            _estado = estado ?? _estado;
+            CalcularResumen();
+
+            if (!ok)
+            {
+                _uiMsgType = "err";
+                _uiMsg = error ?? "No se pudo marcar la entrada.";
+                return;
+            }
+
+            _uiMsgType = "ok";
+            _uiMsg = "Entrada marcada correctamente.";
+        }
+        catch (Exception ex)
+        {
+            _uiMsgType = "err";
+            _uiMsg = $"Error al marcar entrada: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
         }
     }
 
     private async Task MarcarSalidaAsync()
     {
-        _mensaje = null;
+        if (!_ready || string.IsNullOrWhiteSpace(_username)) return;
 
-        var state = await AuthStateProvider.GetAuthenticationStateAsync();
-        var username = state.User.Identity?.Name ?? "";
+        _busy = true;
+        _uiMsg = null;
 
-        var (ok, error, estado) = await AsistenciaService.MarcarSalidaAsync(username);
-
-        _mensajeOk = ok;
-        _mensaje = ok ? "Salida registrada. Se cerrará la sesión." : error;
-
-        if (estado is not null)
+        try
         {
-            _tieneEntradaHoy = estado.TieneEntrada;
-            _tieneSalidaHoy = estado.TieneSalida;
-            _marcas = estado.Marcas.ToList();
-        }
+            var (ok, error, estado) = await AsistenciaService.MarcarSalidaAsync(_username);
 
-        // Este comportamiento asegura que, al marcar salida, ya no se use el sistema en la sesión actual.
-        if (ok)
-        {
-            await AuthService.LogoutAsync();
-            Nav.NavigateTo("/", forceLoad: true);
+            _estado = estado ?? _estado;
+            CalcularResumen();
+
+            if (!ok)
+            {
+                _uiMsgType = "err";
+                _uiMsg = error ?? "No se pudo marcar la salida.";
+                return;
+            }
+
+            _uiMsgType = "ok";
+            _uiMsg = "Salida marcada correctamente.";
         }
+        catch (Exception ex)
+        {
+            _uiMsgType = "err";
+            _uiMsg = $"Error al marcar salida: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void CalcularResumen()
+    {
+        _ultimaEntrada = _estado?.Marcas
+            .Where(m => m.Tipo.Equals("Entrada", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(m => m.FechaHora)
+            .Select(m => m.FechaHora.ToString("HH:mm:ss"))
+            .FirstOrDefault();
+
+        _ultimaSalida = _estado?.Marcas
+            .Where(m => m.Tipo.Equals("Salida", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(m => m.FechaHora)
+            .Select(m => m.FechaHora.ToString("HH:mm:ss"))
+            .FirstOrDefault();
     }
 }

@@ -1,0 +1,103 @@
+﻿@page "/colaborador/mis-pagos"
+@page "/admin/mis-pagos"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin,Colaborador")]
+
+@using System.Globalization
+@using RRHHGM.Components.Nomina
+@inject NominaService NominaService
+@inject AuthenticationStateProvider AuthStateProvider
+
+<h3>Mis pagos</h3>
+
+<div class="pagos-toolbar">
+    <div>
+        <label><b>Desde</b></label><br />
+        <input type="date" @bind-value="Desde" @bind-value:format="yyyy-MM-dd" />
+    </div>
+    <div>
+        <label><b>Hasta</b></label><br />
+        <input type="date" @bind-value="Hasta" @bind-value:format="yyyy-MM-dd" />
+    </div>
+    <button class="btn btn-primary" @onclick="Cargar">Cargar</button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(Msg))
+{
+    <div class="msg-info">@Msg</div>
+}
+
+<div class="pagos-table-wrap">
+    <table class="pagos-table">
+        <thead>
+            <tr>
+                <th class="center">Fecha Pago</th>
+                <th>Periodo</th>
+                <th class="num">Salario Base ₡</th>
+                <th class="num">Horas Extra ₡</th>
+                <th class="num">Bruto ₡</th>
+                <th class="num">CCSS ₡</th>
+                <th class="num">Renta ₡</th>
+                <th class="num">Permisos sin goce ₡</th>
+                <th class="num">Deducciones ₡</th>
+                <th class="num">Neto ₡</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (Rows.Count == 0)
+            {
+                <tr><td colspan="10">Sin pagos en el rango seleccionado.</td></tr>
+            }
+            else
+            {
+                @foreach (var x in Rows)
+                {
+                    <tr>
+                        <td class="center">@x.FechaPago.ToString("dd/MM/yyyy", Cr)</td>
+                        <td>
+                            @x.PeriodoInicio.ToString("dd/MM/yyyy", Cr) - @x.PeriodoFinaliza.ToString("dd/MM/yyyy", Cr)
+                        </td>
+                        <td class="num">@N2(x.SalarioBase)</td>
+                        <td class="num">@N2(x.HorasExtras)</td>
+                        <td class="num">@N2(x.SalarioBruto)</td>
+                        <td class="num">@N2(x.Ccss)</td>
+                        <td class="num">@N2(x.Renta)</td>
+                        <td class="num">@N2(x.PermisosSinGoce)</td>
+                        <td class="num">@N2(x.Deducciones)</td>
+                        <td class="num"><b>@N2(x.SalarioNeto)</b></td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private static readonly CultureInfo Cr = CultureInfo.GetCultureInfo("es-CR");
+
+    private DateTime Desde { get; set; } = DateTime.Today.AddMonths(-6);
+    private DateTime Hasta { get; set; } = DateTime.Today;
+
+    private string? Msg { get; set; }
+    private List<NominaRowDto> Rows { get; set; } = new();
+
+    private static string N2(decimal v) => v.ToString("N2", Cr);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Cargar();
+    }
+
+    private async Task Cargar()
+    {
+        Msg = null;
+
+        var auth = await AuthStateProvider.GetAuthenticationStateAsync();
+        var username = auth.User?.Identity?.Name ?? "";
+
+        Rows = await NominaService.GetNominaDeUsuarioAsync(username, Desde, Hasta);
+
+        if (Rows.Count == 0)
+            Msg = "No hay pagos registrados para el rango seleccionado.";
+    }
+}

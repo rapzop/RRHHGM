@@ -21,6 +21,8 @@ builder.Services.AddScoped<AuthenticationStateProvider, CustomAuthStateProvider>
 builder.Services.AddScoped<AuthService>();
 //Asistencia
 builder.Services.AddScoped<RRHHGM.Components.Asistencia.AsistenciaService>();
+//Nomina
+builder.Services.AddScoped<RRHHGM.Components.Nomina.NominaService>();
 //
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();

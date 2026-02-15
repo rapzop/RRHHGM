@@ -408,7 +408,7 @@ WHERE u.NombreUsuario = @username;";
             await using var rd = await cmd.ExecuteReaderAsync();
             if (!await rd.ReadAsync())
                 return (false, "No se encontró el usuario en la tabla rrhh.usuario.", 0, 0);
-
+            
             if (rd.IsDBNull(0) || rd.IsDBNull(1))
                 return (false, "El usuario no está ligado a un Colaborador (id/cedula).", 0, 0);
 
