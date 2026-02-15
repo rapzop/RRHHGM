@@ -3,139 +3,140 @@
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 
 @using System.Globalization
+@using Microsoft.AspNetCore.Components.Authorization
 @using RRHHGM.Components.Nomina
 @inject NominaService NominaService
-@inject AuthenticationStateProvider AuthStateProvider
-@inject NavigationManager Nav
+
+<CascadingAuthenticationState>
+</CascadingAuthenticationState>
 
 <h3>Nómina</h3>
 
-<div class="nomina-toolbar">
-    <div>
-        <label><b>Periodo inicio</b></label><br />
-        <input type="date" @bind-value="PeriodoInicio" @bind-value:format="yyyy-MM-dd" />
-    </div>
+<div class="card" style="padding:16px; margin-bottom:16px;">
+    <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;">
+        <div>
+            <label><b>Periodo inicio</b></label><br />
+            <input type="date" @bind-value="PeriodoInicio" @bind-value:format="yyyy-MM-dd" />
+        </div>
 
-    <div>
-        <label><b>Periodo finaliza</b></label><br />
-        <input type="date" @bind-value="PeriodoFinaliza" @bind-value:format="yyyy-MM-dd" />
-    </div>
+        <div>
+            <label><b>Periodo finaliza</b></label><br />
+            <input type="date" @bind-value="PeriodoFinaliza" @bind-value:format="yyyy-MM-dd" />
+        </div>
 
-    <div>
-        <label><b>Fecha pago</b></label><br />
-        <input type="date" @bind-value="FechaPago" @bind-value:format="yyyy-MM-dd" />
-    </div>
+        <div>
+            <label><b>Fecha pago</b></label><br />
+            <input type="date" @bind-value="FechaPago" @bind-value:format="yyyy-MM-dd" />
+        </div>
 
-    <div class="nomina-check">
-        <label>
+        <label style="display:flex; gap:8px; align-items:center; user-select:none; margin-bottom:2px;">
             <input type="checkbox" @bind="Sobrescribir" />
             <b>Sobrescribir si ya existe</b>
         </label>
-    </div>
 
-    <div class="nomina-actions">
         <button class="btn" @onclick="Cargar">Cargar</button>
         <button class="btn btn-primary" @onclick="CalcularMasivo">Calcular planilla (masivo)</button>
-        <button class="btn" @onclick="IrMisPagos">Ver mis pagos</button>
+        <button class="btn" @onclick="ToggleMisPagos">@((VerMisPagos) ? "Ocultar mis pagos" : "Ver mis pagos")</button>
     </div>
+
+    @if (!string.IsNullOrWhiteSpace(MsgError))
+    {
+        <div style="margin-top:10px; color:#b00020;"><b>@MsgError</b></div>
+    }
+    @if (!string.IsNullOrWhiteSpace(MsgOk))
+    {
+        <div style="margin-top:10px; color:#1b5e20;"><b>@MsgOk</b></div>
+    }
 </div>
 
-@if (!string.IsNullOrWhiteSpace(MsgError))
-{
-    <div class="msg-error">@MsgError</div>
-}
-@if (!string.IsNullOrWhiteSpace(MsgOk))
-{
-    <div class="msg-ok">@MsgOk</div>
-}
-
-<div class="nomina-table-wrap">
-    <table class="nomina-table">
-        <thead>
-            <tr>
-                <th class="center">ColabId</th>
-                <th class="center">Cédula</th>
-                <th>Colaborador</th>
-                <th>Periodo</th>
-                <th class="center">Fecha Pago</th>
-
-                <th class="num">Salario Base (periodo) ₡</th>
-                <th class="num">Horas Extra ₡</th>
-                <th class="num">Salario Bruto ₡</th>
-
-                <th class="num">CCSS ₡</th>
-                <th class="num">Renta ₡</th>
-                <th class="num">Permisos sin goce ₡</th>
-
-                <th class="num">Deducciones ₡</th>
-                <th class="num">Salario Neto ₡</th>
-
-                <th class="center">Feriados</th>
-                <th class="center">Estado</th>
-            </tr>
-        </thead>
-
-        <tbody>
-            @if (Nominas.Count == 0)
-            {
-                <tr>
-                    <td colspan="15">Sin registros para el periodo seleccionado.</td>
-                </tr>
-            }
-            else
-            {
-                @foreach (var x in Nominas)
-                {
+<div class="card" style="padding:16px;">
+    @if (RowsToShow.Count == 0)
+    {
+        <div>Sin registros para el período seleccionado.</div>
+    }
+    else
+    {
+        <div style="overflow:auto;">
+            <table class="nomina-table">
+                <thead>
                     <tr>
-                        <td class="center">@x.ColaboradorId</td>
-                        <td class="center">@x.Cedula</td>
-                        <td>@(string.IsNullOrWhiteSpace(x.NombreCompleto) ? "-" : x.NombreCompleto)</td>
+                        <th>ColabId</th>
+                        <th>Cédula</th>
+                        <th>Colaborador</th>
+                        <th>Periodo</th>
+                        <th>Fecha Pago</th>
 
-                        <td>
-                            <div class="nomina-periodo">
-                                <span>@x.PeriodoInicio.ToString("dd/MM/yyyy", Cr)</span>
-                                <span> - </span>
-                                <span>@x.PeriodoFinaliza.ToString("dd/MM/yyyy", Cr)</span>
-                            </div>
-                        </td>
+                        <th class="num">Salario Base (periodo) ₡</th>
+                        <th class="num">Horas Extra ₡</th>
+                        <th class="num">Salario Bruto ₡</th>
+                        <th class="num">CCSS ₡</th>
+                        <th class="num">Renta ₡</th>
+                        <th class="num">Permisos sin goce ₡</th>
+                        <th class="num">Deducciones ₡</th>
+                        <th class="num">Salario Neto ₡</th>
 
-                        <td class="center">@x.FechaPago.ToString("dd/MM/yyyy", Cr)</td>
-
-                        <td class="num">@N2(x.SalarioBase)</td>
-                        <td class="num">@N2(x.HorasExtras)</td>
-                        <td class="num">@N2(x.SalarioBruto)</td>
-
-                        <td class="num">@N2(x.Ccss)</td>
-                        <td class="num">@N2(x.Renta)</td>
-                        <td class="num">@N2(x.PermisosSinGoce)</td>
-
-                        <td class="num">@N2(x.Deducciones)</td>
-                        <td class="num"><b>@N2(x.SalarioNeto)</b></td>
-
-                        <td class="center">@x.Feriados</td>
-                        <td class="center">@(x.Activo ? "Activo" : "Inactivo")</td>
+                        <th class="center">Feriados</th>
+                        <th class="center">Estado</th>
                     </tr>
-                }
-            }
-        </tbody>
-    </table>
+                </thead>
+                <tbody>
+                    @foreach (var x in RowsToShow)
+                    {
+                        <tr>
+                            <td class="center">@x.ColaboradorId</td>
+                            <td class="center">@x.Cedula</td>
+                            <td>@x.NombreCompleto</td>
+
+                            <td>
+                                <div style="display:flex; flex-direction:column; gap:2px;">
+                                    <span>@D(x.PeriodoInicio) -</span>
+                                    <span>@D(x.PeriodoFinaliza)</span>
+                                </div>
+                            </td>
+
+                            <td class="center">@D(x.FechaPago)</td>
+
+                            <td class="num">@N2(x.SalarioBase)</td>
+                            <td class="num">@N2(x.HorasExtras)</td>
+                            <td class="num">@N2(x.SalarioBruto)</td>
+                            <td class="num">@N2(x.Ccss)</td>
+                            <td class="num">@N2(x.Renta)</td>
+                            <td class="num">@N2(x.PermisosSinGoce)</td>
+                            <td class="num">@N2(x.Deducciones)</td>
+                            <td class="num"><b>@N2(x.SalarioNeto)</b></td>
+
+                            <td class="center">@x.Feriados</td>
+                            <td class="center">@x.EstadoTexto</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
 </div>
 
 @code {
-    private static readonly CultureInfo Cr = CultureInfo.GetCultureInfo("es-CR");
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
 
-    private DateTime PeriodoInicio { get; set; } = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
-    private DateTime PeriodoFinaliza { get; set; } = new DateTime(DateTime.Today.Year, DateTime.Today.Month, DateTime.DaysInMonth(DateTime.Today.Year, DateTime.Today.Month));
-    private DateTime FechaPago { get; set; } = DateTime.Today;
+    private readonly CultureInfo _cr = new("es-CR");
 
-    private bool Sobrescribir { get; set; } = false;
+    private DateTime PeriodoInicio = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime PeriodoFinaliza = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(1).AddDays(-1);
+    private DateTime FechaPago = DateTime.Today;
 
-    private string? MsgError { get; set; }
-    private string? MsgOk { get; set; }
+    private bool Sobrescribir;
 
-    private List<NominaRowDto> Nominas { get; set; } = new();
+    private List<NominaRowDto> Nominas = new();
+    private List<NominaRowDto> MisPagos = new();
+    private bool VerMisPagos;
 
-    private static string N2(decimal v) => v.ToString("N2", Cr);
+    private string? MsgError;
+    private string? MsgOk;
+
+    private List<NominaRowDto> RowsToShow => VerMisPagos ? MisPagos : Nominas;
+
+    private string D(DateTime d) => d.ToString("dd/MM/yyyy", _cr);
+    private string N2(decimal v) => v.ToString("N2", _cr);
 
     private async Task Cargar()
     {
@@ -143,6 +144,11 @@
         MsgOk = null;
 
         Nominas = await NominaService.GetNominaPeriodoAsync(PeriodoInicio, PeriodoFinaliza);
+
+        if (VerMisPagos)
+        {
+            await CargarMisPagos();
+        }
     }
 
     private async Task CalcularMasivo()
@@ -150,19 +156,51 @@
         MsgError = null;
         MsgOk = null;
 
-        var (ok, error) = await NominaService.CalcularPlanillaMasivoAsync(PeriodoInicio, PeriodoFinaliza, FechaPago, Sobrescribir);
-        if (!ok)
+        var res = await NominaService.CalcularPlanillaMasivoAsync(PeriodoInicio, PeriodoFinaliza, FechaPago, Sobrescribir);
+        if (!res.ok)
         {
-            MsgError = error ?? "Error al calcular planilla.";
+            MsgError = res.error;
             return;
         }
 
         MsgOk = "Planilla calculada correctamente.";
         Nominas = await NominaService.GetNominaPeriodoAsync(PeriodoInicio, PeriodoFinaliza);
+
+        if (VerMisPagos)
+        {
+            await CargarMisPagos();
+        }
     }
 
-    private void IrMisPagos()
+    private async Task ToggleMisPagos()
     {
-        Nav.NavigateTo("/admin/mis-pagos");
+        VerMisPagos = !VerMisPagos;
+        MsgError = null;
+        MsgOk = null;
+
+        if (VerMisPagos)
+        {
+            await CargarMisPagos();
+        }
+    }
+
+    private async Task CargarMisPagos()
+    {
+        var username = await GetUsernameAsync();
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            MisPagos = new List<NominaRowDto>();
+            return;
+        }
+
+        MisPagos = await NominaService.GetNominaDeUsuarioAsync(username);
+    }
+
+    private async Task<string?> GetUsernameAsync()
+    {
+        if (AuthenticationStateTask is null) return null;
+
+        var state = await AuthenticationStateTask;
+        return state.User?.Identity?.Name;
     }
 }

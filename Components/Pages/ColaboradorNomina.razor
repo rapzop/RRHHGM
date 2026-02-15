@@ -1,87 +1,92 @@
-﻿@page "/colaborador/mis-pagos"
-@page "/admin/mis-pagos"
+﻿@page "/colaborador/nomina"
 @rendermode InteractiveServer
-@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin,Colaborador")]
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Colaborador,Admin")]
 
 @using System.Globalization
+@using Microsoft.AspNetCore.Components.Authorization
 @using RRHHGM.Components.Nomina
 @inject NominaService NominaService
-@inject AuthenticationStateProvider AuthStateProvider
 
 <h3>Mis pagos</h3>
 
-<div class="pagos-toolbar">
-    <div>
-        <label><b>Desde</b></label><br />
-        <input type="date" @bind-value="Desde" @bind-value:format="yyyy-MM-dd" />
-    </div>
-    <div>
-        <label><b>Hasta</b></label><br />
-        <input type="date" @bind-value="Hasta" @bind-value:format="yyyy-MM-dd" />
-    </div>
-    <button class="btn btn-primary" @onclick="Cargar">Cargar</button>
+<div class="card" style="padding:16px; margin-bottom:16px;">
+    <button class="btn btn-primary" @onclick="Cargar">Cargar historial</button>
+
+    @if (!string.IsNullOrWhiteSpace(MsgError))
+    {
+        <div style="margin-top:10px; color:#b00020;"><b>@MsgError</b></div>
+    }
 </div>
 
-@if (!string.IsNullOrWhiteSpace(Msg))
-{
-    <div class="msg-info">@Msg</div>
-}
-
-<div class="pagos-table-wrap">
-    <table class="pagos-table">
-        <thead>
-            <tr>
-                <th class="center">Fecha Pago</th>
-                <th>Periodo</th>
-                <th class="num">Salario Base ₡</th>
-                <th class="num">Horas Extra ₡</th>
-                <th class="num">Bruto ₡</th>
-                <th class="num">CCSS ₡</th>
-                <th class="num">Renta ₡</th>
-                <th class="num">Permisos sin goce ₡</th>
-                <th class="num">Deducciones ₡</th>
-                <th class="num">Neto ₡</th>
-            </tr>
-        </thead>
-        <tbody>
-            @if (Rows.Count == 0)
-            {
-                <tr><td colspan="10">Sin pagos en el rango seleccionado.</td></tr>
-            }
-            else
-            {
-                @foreach (var x in Rows)
-                {
+<div class="card" style="padding:16px;">
+    @if (Nominas.Count == 0)
+    {
+        <div>No hay registros para mostrar.</div>
+    }
+    else
+    {
+        <div style="overflow:auto;">
+            <table class="nomina-table">
+                <thead>
                     <tr>
-                        <td class="center">@x.FechaPago.ToString("dd/MM/yyyy", Cr)</td>
-                        <td>
-                            @x.PeriodoInicio.ToString("dd/MM/yyyy", Cr) - @x.PeriodoFinaliza.ToString("dd/MM/yyyy", Cr)
-                        </td>
-                        <td class="num">@N2(x.SalarioBase)</td>
-                        <td class="num">@N2(x.HorasExtras)</td>
-                        <td class="num">@N2(x.SalarioBruto)</td>
-                        <td class="num">@N2(x.Ccss)</td>
-                        <td class="num">@N2(x.Renta)</td>
-                        <td class="num">@N2(x.PermisosSinGoce)</td>
-                        <td class="num">@N2(x.Deducciones)</td>
-                        <td class="num"><b>@N2(x.SalarioNeto)</b></td>
+                        <th>Periodo</th>
+                        <th>Fecha Pago</th>
+
+                        <th class="num">Salario Base ₡</th>
+                        <th class="num">Horas Extra ₡</th>
+                        <th class="num">Salario Bruto ₡</th>
+                        <th class="num">CCSS ₡</th>
+                        <th class="num">Renta ₡</th>
+                        <th class="num">Permisos sin goce ₡</th>
+                        <th class="num">Deducciones ₡</th>
+                        <th class="num">Salario Neto ₡</th>
+
+                        <th class="center">Feriados</th>
+                        <th class="center">Estado</th>
                     </tr>
-                }
-            }
-        </tbody>
-    </table>
+                </thead>
+                <tbody>
+                    @foreach (var x in Nominas)
+                    {
+                        <tr>
+                            <td>
+                                <div style="display:flex; flex-direction:column; gap:2px;">
+                                    <span>@D(x.PeriodoInicio) -</span>
+                                    <span>@D(x.PeriodoFinaliza)</span>
+                                </div>
+                            </td>
+
+                            <td class="center">@D(x.FechaPago)</td>
+
+                            <td class="num">@N2(x.SalarioBase)</td>
+                            <td class="num">@N2(x.HorasExtras)</td>
+                            <td class="num">@N2(x.SalarioBruto)</td>
+                            <td class="num">@N2(x.Ccss)</td>
+                            <td class="num">@N2(x.Renta)</td>
+                            <td class="num">@N2(x.PermisosSinGoce)</td>
+                            <td class="num">@N2(x.Deducciones)</td>
+                            <td class="num"><b>@N2(x.SalarioNeto)</b></td>
+
+                            <td class="center">@x.Feriados</td>
+                            <td class="center">@x.EstadoTexto</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
 </div>
 
 @code {
-    private static readonly CultureInfo Cr = CultureInfo.GetCultureInfo("es-CR");
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
 
-    private DateTime Desde { get; set; } = DateTime.Today.AddMonths(-6);
-    private DateTime Hasta { get; set; } = DateTime.Today;
+    private readonly CultureInfo _cr = new("es-CR");
+    private string? MsgError;
 
-    private string? Msg { get; set; }
-    private List<NominaRowDto> Rows { get; set; } = new();
+    private List<NominaRowDto> Nominas = new();
 
-    private static string N2(decimal v) => v.ToString("N2", Cr);
+    private string D(DateTime d) => d.ToString("dd/MM/yyyy", _cr);
+    private string N2(decimal v) => v.ToString("N2", _cr);
 
     protected override async Task OnInitializedAsync()
     {
@@ -90,14 +95,24 @@
 
     private async Task Cargar()
     {
-        Msg = null;
+        MsgError = null;
 
-        var auth = await AuthStateProvider.GetAuthenticationStateAsync();
-        var username = auth.User?.Identity?.Name ?? "";
+        var username = await GetUsernameAsync();
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            MsgError = "No se pudo determinar el usuario autenticado.";
+            Nominas = new List<NominaRowDto>();
+            return;
+        }
 
-        Rows = await NominaService.GetNominaDeUsuarioAsync(username, Desde, Hasta);
+        Nominas = await NominaService.GetNominaDeUsuarioAsync(username);
+    }
 
-        if (Rows.Count == 0)
-            Msg = "No hay pagos registrados para el rango seleccionado.";
+    private async Task<string?> GetUsernameAsync()
+    {
+        if (AuthenticationStateTask is null) return null;
+
+        var state = await AuthenticationStateTask;
+        return state.User?.Identity?.Name;
     }
 }

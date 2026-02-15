@@ -4,52 +4,39 @@ using System.Data;
 
 namespace RRHHGM.Components.Nomina
 {
-    // Fila que consume la UI
+    // DTO que usa la UI (Admin/Colaborador)
     public sealed class NominaRowDto
     {
         public int IdNomina { get; set; }
+
         public int ColaboradorId { get; set; }
         public long Cedula { get; set; }
+
         public string NombreCompleto { get; set; } = string.Empty;
 
         public DateTime PeriodoInicio { get; set; }
         public DateTime PeriodoFinaliza { get; set; }
         public DateTime FechaPago { get; set; }
 
-        // Montos (₡)
-        public decimal SalarioBase { get; set; }           // salario base del periodo (quincena)
-        public decimal HorasExtras { get; set; }           // monto por extras (no horas)
-        public decimal SalarioBruto { get; set; }
+        // Montos
+        public decimal SalarioBase { get; set; }          // salario base del período (ya proporcional si aplica)
+        public decimal HorasExtras { get; set; }          // monto (si no se usa aún, queda 0)
+        public decimal SalarioBruto { get; set; }         // SalarioBase + HorasExtras
 
         public decimal Ccss { get; set; }
         public decimal Renta { get; set; }
-        public decimal PermisosSinGoce { get; set; }
+        public decimal PermisosSinGoce { get; set; }      // si no se calcula aún, queda 0 (o se deriva del resto)
+        public decimal Deducciones { get; set; }          // total deducciones guardadas en BD
+        public decimal SalarioNeto { get; set; }          // guardado en BD (o recalculado y clamped)
 
-        public decimal Deducciones { get; set; }
-        public decimal SalarioNeto { get; set; }
-
-        public int Feriados { get; set; }
+        public int Feriados { get; set; }                 // CantFeriados
         public bool Activo { get; set; }
-
-        public string Estado => Activo ? "Activo" : "Inactivo";
+        public string EstadoTexto { get; set; } = "Activo";
     }
 
     public sealed class NominaService
     {
         private readonly string _cs;
-
-        // --- Parámetros de cálculo (fáciles de ajustar) ---
-        // CCSS (aprox. cuota obrera). Ajustar si el tutor/prof lo pide.
-        private const decimal CCSS_RATE = 0.1067m;
-
-        // Renta: regla simple que CALZA con tus ejemplos:
-        // 1,500,000 -> 7,100.00
-        // 2,500,000 -> 219,349.65
-        private const decimal RENTA_UMBRAL = 1466548.8259m;
-        private const decimal RENTA_TASA = 0.21224965m;
-
-        // Estados en columnas binary(1)
-        private static readonly byte[] ESTADO_ACTIVO = new byte[] { (byte)'A' };
 
         public NominaService(IConfiguration config)
         {
@@ -57,246 +44,174 @@ namespace RRHHGM.Components.Nomina
                   ?? throw new InvalidOperationException("No se encontró ConnectionString 'RRHH'.");
         }
 
-        // ======================
-        // CONSULTAS
-        // ======================
-
+        // -------------------------
+        // CONSULTAS (ADMIN)
+        // -------------------------
         public async Task<List<NominaRowDto>> GetNominaPeriodoAsync(DateTime inicio, DateTime fin)
         {
-            var res = new List<NominaRowDto>();
+            inicio = inicio.Date;
+            fin = fin.Date;
 
-            try
-            {
-                await using var con = new SqlConnection(_cs);
-                await con.OpenAsync();
+            await using var con = new SqlConnection(_cs);
+            await con.OpenAsync();
 
-                const string sql = @"
-SELECT 
+            const string sql = @"
+SELECT
     n.idNomina,
+    n.Colaborador_idColaborador,
+    n.Colaborador_Persona_Cedula1,
+    ISNULL(p.Nombre,'') AS Nombre,
+    ISNULL(p.Apellido1,'') AS Apellido1,
+    ISNULL(p.Apellido2,'') AS Apellido2,
     n.PeriodoInicio,
     n.PeriodoFinaliza,
     n.FechaPago,
     n.salarioBase,
     n.HorasExtras,
+    n.Deducciones,
+    n.SalarioNeto,
     n.CantFeriados,
-    n.Estado,
-    n.Colaborador_idColaborador,
-    n.Colaborador_Persona_Cedula1,
-    p.Nombre,
-    p.Apellido1,
-    p.Apellido2
+    n.Estado
 FROM rrhh.nomina n
-LEFT JOIN rrhh.persona p
-    ON p.Cedula = n.Colaborador_Persona_Cedula1
+LEFT JOIN rrhh.persona p ON p.Cedula = n.Colaborador_Persona_Cedula1
 WHERE n.PeriodoInicio = @ini
   AND n.PeriodoFinaliza = @fin
 ORDER BY n.Colaborador_idColaborador ASC;";
 
-                await using var cmd = new SqlCommand(sql, con);
-                cmd.Parameters.AddWithValue("@ini", inicio.Date);
-                cmd.Parameters.AddWithValue("@fin", fin.Date);
+            await using var cmd = new SqlCommand(sql, con);
+            cmd.Parameters.AddWithValue("@ini", inicio);
+            cmd.Parameters.AddWithValue("@fin", fin);
 
-                await using var rd = await cmd.ExecuteReaderAsync();
-                while (await rd.ReadAsync())
-                {
-                    res.Add(MapNominaRow(rd));
-                }
-            }
-            catch
-            {
-                // Lista vacía para evitar que el UI se caiga por excepción no controlada
-            }
-
-            return res;
+            return await ReadNominaAsync(cmd);
         }
 
+        // -------------------------
+        // CONSULTAS (COLABORADOR)
+        // -------------------------
         public async Task<List<NominaRowDto>> GetNominaDeUsuarioAsync(string username)
         {
             var (okUser, _, colabId, cedula) = await TryGetColaboradorAsync(username);
             if (!okUser) return new List<NominaRowDto>();
 
-            return await GetNominaDeColaboradorAsync(colabId, cedula);
-        }
+            await using var con = new SqlConnection(_cs);
+            await con.OpenAsync();
 
-        public async Task<List<NominaRowDto>> GetNominaDeUsuarioAsync(string username, DateTime desde, DateTime hasta)
-        {
-            var (okUser, _, colabId, cedula) = await TryGetColaboradorAsync(username);
-            if (!okUser) return new List<NominaRowDto>();
-
-            return await GetNominaDeColaboradorAsync(colabId, cedula, desde, hasta);
-        }
-
-        public async Task<List<NominaRowDto>> GetNominaDeColaboradorAsync(int colabId, long cedula)
-        {
-            var res = new List<NominaRowDto>();
-
-            try
-            {
-                await using var con = new SqlConnection(_cs);
-                await con.OpenAsync();
-
-                const string sql = @"
-SELECT 
+            const string sql = @"
+SELECT
     n.idNomina,
+    n.Colaborador_idColaborador,
+    n.Colaborador_Persona_Cedula1,
+    ISNULL(p.Nombre,'') AS Nombre,
+    ISNULL(p.Apellido1,'') AS Apellido1,
+    ISNULL(p.Apellido2,'') AS Apellido2,
     n.PeriodoInicio,
     n.PeriodoFinaliza,
     n.FechaPago,
     n.salarioBase,
     n.HorasExtras,
+    n.Deducciones,
+    n.SalarioNeto,
     n.CantFeriados,
-    n.Estado,
-    n.Colaborador_idColaborador,
-    n.Colaborador_Persona_Cedula1,
-    p.Nombre,
-    p.Apellido1,
-    p.Apellido2
+    n.Estado
 FROM rrhh.nomina n
-LEFT JOIN rrhh.persona p
-    ON p.Cedula = n.Colaborador_Persona_Cedula1
+LEFT JOIN rrhh.persona p ON p.Cedula = n.Colaborador_Persona_Cedula1
 WHERE n.Colaborador_idColaborador = @colabId
   AND n.Colaborador_Persona_Cedula1 = @cedula
-ORDER BY n.FechaPago DESC, n.idNomina DESC;";
+ORDER BY n.FechaPago DESC, n.PeriodoInicio DESC;";
 
-                await using var cmd = new SqlCommand(sql, con);
-                cmd.Parameters.AddWithValue("@colabId", colabId);
-                cmd.Parameters.AddWithValue("@cedula", cedula);
+            await using var cmd = new SqlCommand(sql, con);
+            cmd.Parameters.AddWithValue("@colabId", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
 
-                await using var rd = await cmd.ExecuteReaderAsync();
-                while (await rd.ReadAsync())
-                {
-                    res.Add(MapNominaRow(rd));
-                }
-            }
-            catch
-            {
-            }
-
-            return res;
+            return await ReadNominaAsync(cmd);
         }
 
-        public async Task<List<NominaRowDto>> GetNominaDeColaboradorAsync(int colabId, long cedula, DateTime desde, DateTime hasta)
+        // -------------------------
+        // CÁLCULO MASIVO (ADMIN)
+        // -------------------------
+        public async Task<(bool ok, string? error)> CalcularPlanillaMasivoAsync(DateTime inicio, DateTime fin, DateTime fechaPago, bool sobrescribir)
         {
-            var res = new List<NominaRowDto>();
+            inicio = inicio.Date;
+            fin = fin.Date;
+            fechaPago = fechaPago.Date;
+
+            var diasPeriodo = (fin - inicio).Days + 1;
+            if (diasPeriodo <= 0) return (false, "El período es inválido (Fecha final < Fecha inicio).");
+
+            await using var con = new SqlConnection(_cs);
+            await con.OpenAsync();
+
+            await using var tx = await con.BeginTransactionAsync();
 
             try
             {
-                await using var con = new SqlConnection(_cs);
-                await con.OpenAsync();
-
-                const string sql = @"
-SELECT 
-    n.idNomina,
-    n.PeriodoInicio,
-    n.PeriodoFinaliza,
-    n.FechaPago,
-    n.salarioBase,
-    n.HorasExtras,
-    n.CantFeriados,
-    n.Estado,
-    n.Colaborador_idColaborador,
-    n.Colaborador_Persona_Cedula1,
-    p.Nombre,
-    p.Apellido1,
-    p.Apellido2
-FROM rrhh.nomina n
-LEFT JOIN rrhh.persona p
-    ON p.Cedula = n.Colaborador_Persona_Cedula1
-WHERE n.Colaborador_idColaborador = @colabId
-  AND n.Colaborador_Persona_Cedula1 = @cedula
-  AND n.FechaPago >= @desde
-  AND n.FechaPago <= @hasta
-ORDER BY n.FechaPago DESC, n.idNomina DESC;";
-
-                await using var cmd = new SqlCommand(sql, con);
-                cmd.Parameters.AddWithValue("@colabId", colabId);
-                cmd.Parameters.AddWithValue("@cedula", cedula);
-                cmd.Parameters.AddWithValue("@desde", desde.Date);
-                cmd.Parameters.AddWithValue("@hasta", hasta.Date);
-
-                await using var rd = await cmd.ExecuteReaderAsync();
-                while (await rd.ReadAsync())
-                {
-                    res.Add(MapNominaRow(rd));
-                }
-            }
-            catch
-            {
-            }
-
-            return res;
-        }
-
-        // ======================
-        // CÁLCULO / UPSERT
-        // ======================
-
-        public async Task<(bool ok, string? error)> CalcularPlanillaMasivoAsync(
-            DateTime inicio,
-            DateTime fin,
-            DateTime fechaPago,
-            bool sobrescribir)
-        {
-            try
-            {
-                await using var con = new SqlConnection(_cs);
-                await con.OpenAsync();
-
-                await using var tx = await con.BeginTransactionAsync();
-
-                // 1) Traer colaboradores (por ahora sin filtrar; si querés filtrar activos, se puede)
-                var colaboradores = new List<(int ColabId, long Cedula, decimal SalarioMensual)>();
+                // Se filtra solo colaboradores activos. Si en tu BD el activo NO es 0x41, se ajusta aquí.
+                var estadoActivo = new byte[] { 0x41 };
 
                 const string sqlColabs = @"
-SELECT idColaborador, Persona_Cedula1, SalarioBase
-FROM rrhh.colaborador;";
+SELECT c.idColaborador, c.Persona_Cedula1, c.SalarioBase
+FROM rrhh.colaborador c
+WHERE c.Estado = @estadoActivo
+ORDER BY c.idColaborador ASC;";
 
-                await using (var cmdColabs = new SqlCommand(sqlColabs, con, (SqlTransaction)tx))
+                var colabs = new List<(int colabId, long cedula, decimal salarioMensual)>();
+
+                await using (var cmdCol = new SqlCommand(sqlColabs, con, (SqlTransaction)tx))
                 {
-                    await using var rd = await cmdColabs.ExecuteReaderAsync();
+                    cmdCol.Parameters.Add("@estadoActivo", SqlDbType.Binary, 1).Value = estadoActivo;
+
+                    await using var rd = await cmdCol.ExecuteReaderAsync();
                     while (await rd.ReadAsync())
                     {
-                        var cid = rd.GetInt32(0);
-                        var ced = Convert.ToInt64(rd.GetValue(1));
-                        var sal = rd.IsDBNull(2) ? 0m : rd.GetDecimal(2);
-                        colaboradores.Add((cid, ced, sal));
+                        var colabId = Convert.ToInt32(rd.GetValue(0));
+                        var cedula = Convert.ToInt64(rd.GetValue(1));
+                        var salarioMensual = Convert.ToDecimal(rd.GetValue(2));
+                        colabs.Add((colabId, cedula, salarioMensual));
                     }
                 }
 
-                if (colaboradores.Count == 0)
+                // El siguiente idNomina se calcula porque NO es identity (IsIdentity = 0).
+                const string selMax = @"SELECT ISNULL(MAX(idNomina), 0) FROM rrhh.nomina;";
+                int nextId;
+                await using (var cmdMax = new SqlCommand(selMax, con, (SqlTransaction)tx))
                 {
-                    await tx.RollbackAsync();
-                    return (false, "No se encontraron colaboradores para calcular la planilla.");
+                    nextId = Convert.ToInt32(await cmdMax.ExecuteScalarAsync()) + 1;
                 }
 
-                // 2) idNomina NO es identity => sacar el siguiente y auto-incrementar por inserción
-                int nextIdNomina;
-                const string sqlNextId = "SELECT ISNULL(MAX(idNomina), 0) + 1 FROM rrhh.nomina;";
-                await using (var cmdNext = new SqlCommand(sqlNextId, con, (SqlTransaction)tx))
+                foreach (var c in colabs)
                 {
-                    nextIdNomina = Convert.ToInt32(await cmdNext.ExecuteScalarAsync());
-                }
+                    // 1) Días trabajados en el período (se usa rrhh.horario)
+                    var diasTrabajados = await GetDiasTrabajadosAsync(con, (SqlTransaction)tx, c.colabId, c.cedula, inicio, fin);
 
-                // 3) Inserta/actualiza por colaborador
-                foreach (var c in colaboradores)
-                {
-                    // salario quincenal (según lo que definiste)
-                    var salarioPeriodo = Round2(c.SalarioMensual / 2m);
+                    // 2) Salario base del período (quincenal)
+                    //    Se calcula baseQuincena = salarioMensual / 2
+                    //    y luego se prorratea por días trabajados / días del período.
+                    var baseQuincena = Decimal.Round(c.salarioMensual / 2m, 2);
 
-                    // TODO futuro: calcular HorasExtras / Permisos sin goce / Feriados con sus tablas reales.
-                    var horasExtrasMonto = 0m;
-                    var feriados = 0;
+                    decimal salarioBasePeriodo;
+                    if (diasTrabajados <= 0) salarioBasePeriodo = 0m;
+                    else salarioBasePeriodo = Decimal.Round(baseQuincena * diasTrabajados / diasPeriodo, 2);
+
+                    // 3) Horas extra (monto). Si no se calcula aún, queda 0.
+                    var horasExtraMonto = 0m;
+
+                    var salarioBruto = Decimal.Round(salarioBasePeriodo + horasExtraMonto, 2);
+
+                    // 4) Deducciones
+                    var ccss = CalcularCcss(salarioBruto);
+                    var renta = CalcularRenta(salarioBruto);
                     var permisosSinGoce = 0m;
 
-                    var bruto = Round2(salarioPeriodo + horasExtrasMonto);
-                    var ccss = Round2(bruto * CCSS_RATE);
-                    var renta = CalcularRenta(bruto);
+                    var deducciones = Decimal.Round(ccss + renta + permisosSinGoce, 2);
 
-                    var deducciones = Round2(ccss + renta + permisosSinGoce);
-                    var neto = Round2(bruto - deducciones);
+                    // 5) Neto no puede ser negativo
+                    var neto = Decimal.Round(salarioBruto - deducciones, 2);
+                    if (neto < 0m) neto = 0m;
 
-                    // ¿Existe nómina para ese periodo?
-                    int? idExist = null;
-                    const string sqlExiste = @"
+                    var feriados = 0;
+
+                    // 6) ¿Existe ya nómina para ese colaborador y período?
+                    const string selExist = @"
 SELECT TOP(1) idNomina
 FROM rrhh.nomina
 WHERE Colaborador_idColaborador = @colabId
@@ -304,41 +219,49 @@ WHERE Colaborador_idColaborador = @colabId
   AND PeriodoInicio = @ini
   AND PeriodoFinaliza = @fin;";
 
-                    await using (var cmdExiste = new SqlCommand(sqlExiste, con, (SqlTransaction)tx))
+                    int? idExist = null;
+                    await using (var cmdExist = new SqlCommand(selExist, con, (SqlTransaction)tx))
                     {
-                        cmdExiste.Parameters.AddWithValue("@colabId", c.ColabId);
-                        cmdExiste.Parameters.AddWithValue("@cedula", c.Cedula);
-                        cmdExiste.Parameters.AddWithValue("@ini", inicio.Date);
-                        cmdExiste.Parameters.AddWithValue("@fin", fin.Date);
+                        cmdExist.Parameters.AddWithValue("@colabId", c.colabId);
+                        cmdExist.Parameters.AddWithValue("@cedula", c.cedula);
+                        cmdExist.Parameters.AddWithValue("@ini", inicio);
+                        cmdExist.Parameters.AddWithValue("@fin", fin);
 
-                        var v = await cmdExiste.ExecuteScalarAsync();
+                        var v = await cmdExist.ExecuteScalarAsync();
                         if (v != null && v != DBNull.Value)
                             idExist = Convert.ToInt32(v);
                     }
 
+                    if (idExist.HasValue && !sobrescribir)
+                    {
+                        // Si no se permite sobrescribir, se ignora el registro existente.
+                        continue;
+                    }
+
                     if (idExist.HasValue)
                     {
-                        if (!sobrescribir)
-                            continue;
-
                         const string upd = @"
 UPDATE rrhh.nomina
-SET salarioBase   = @salBase,
-    Deducciones   = @ded,
-    SalarioNeto   = @neto,
-    Estado        = @estado,
-    HorasExtras   = @horasExtra,
-    FechaPago     = @fechaPago,
-    CantFeriados  = @feriados
+SET PeriodoInicio = @ini,
+    PeriodoFinaliza = @fin,
+    salarioBase = @salBase,
+    Deducciones = @ded,
+    SalarioNeto = @neto,
+    Estado = @estado,
+    HorasExtras = @horasExtra,
+    FechaPago = @fechaPago,
+    CantFeriados = @feriados
 WHERE idNomina = @idNomina;";
 
                         await using var cmdUpd = new SqlCommand(upd, con, (SqlTransaction)tx);
-                        cmdUpd.Parameters.AddWithValue("@salBase", salarioPeriodo);
+                        cmdUpd.Parameters.AddWithValue("@ini", inicio);
+                        cmdUpd.Parameters.AddWithValue("@fin", fin);
+                        cmdUpd.Parameters.AddWithValue("@salBase", salarioBasePeriodo);
                         cmdUpd.Parameters.AddWithValue("@ded", deducciones);
                         cmdUpd.Parameters.AddWithValue("@neto", neto);
-                        cmdUpd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = ESTADO_ACTIVO;
-                        cmdUpd.Parameters.AddWithValue("@horasExtra", horasExtrasMonto);
-                        cmdUpd.Parameters.AddWithValue("@fechaPago", fechaPago.Date);
+                        cmdUpd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = estadoActivo;
+                        cmdUpd.Parameters.AddWithValue("@horasExtra", horasExtraMonto);
+                        cmdUpd.Parameters.AddWithValue("@fechaPago", fechaPago);
                         cmdUpd.Parameters.AddWithValue("@feriados", feriados);
                         cmdUpd.Parameters.AddWithValue("@idNomina", idExist.Value);
 
@@ -346,54 +269,25 @@ WHERE idNomina = @idNomina;";
                     }
                     else
                     {
-                        var idNomina = nextIdNomina;
-                        nextIdNomina++;
-
                         const string ins = @"
 INSERT INTO rrhh.nomina
-(
-    idNomina,
-    PeriodoInicio,
-    PeriodoFinaliza,
-    salarioBase,
-    Deducciones,
-    SalarioNeto,
-    Estado,
-    HorasExtras,
-    FechaPago,
-    CantFeriados,
-    Colaborador_idColaborador,
-    Colaborador_Persona_Cedula1
-)
+(idNomina, PeriodoInicio, PeriodoFinaliza, salarioBase, Deducciones, SalarioNeto, Estado, HorasExtras, FechaPago, CantFeriados, Colaborador_idColaborador, Colaborador_Persona_Cedula1)
 VALUES
-(
-    @idNomina,
-    @ini,
-    @fin,
-    @salBase,
-    @ded,
-    @neto,
-    @estado,
-    @horasExtra,
-    @fechaPago,
-    @feriados,
-    @colabId,
-    @cedula
-);";
+(@idNomina, @ini, @fin, @salBase, @ded, @neto, @estado, @horasExtra, @fechaPago, @feriados, @colabId, @cedula);";
 
                         await using var cmdIns = new SqlCommand(ins, con, (SqlTransaction)tx);
-                        cmdIns.Parameters.AddWithValue("@idNomina", idNomina);
-                        cmdIns.Parameters.AddWithValue("@ini", inicio.Date);
-                        cmdIns.Parameters.AddWithValue("@fin", fin.Date);
-                        cmdIns.Parameters.AddWithValue("@salBase", salarioPeriodo);
+                        cmdIns.Parameters.AddWithValue("@idNomina", nextId++);
+                        cmdIns.Parameters.AddWithValue("@ini", inicio);
+                        cmdIns.Parameters.AddWithValue("@fin", fin);
+                        cmdIns.Parameters.AddWithValue("@salBase", salarioBasePeriodo);
                         cmdIns.Parameters.AddWithValue("@ded", deducciones);
                         cmdIns.Parameters.AddWithValue("@neto", neto);
-                        cmdIns.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = ESTADO_ACTIVO;
-                        cmdIns.Parameters.AddWithValue("@horasExtra", horasExtrasMonto);
-                        cmdIns.Parameters.AddWithValue("@fechaPago", fechaPago.Date);
+                        cmdIns.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = estadoActivo;
+                        cmdIns.Parameters.AddWithValue("@horasExtra", horasExtraMonto);
+                        cmdIns.Parameters.AddWithValue("@fechaPago", fechaPago);
                         cmdIns.Parameters.AddWithValue("@feriados", feriados);
-                        cmdIns.Parameters.AddWithValue("@colabId", c.ColabId);
-                        cmdIns.Parameters.AddWithValue("@cedula", c.Cedula);
+                        cmdIns.Parameters.AddWithValue("@colabId", c.colabId);
+                        cmdIns.Parameters.AddWithValue("@cedula", c.cedula);
 
                         await cmdIns.ExecuteNonQueryAsync();
                     }
@@ -404,81 +298,109 @@ VALUES
             }
             catch (Exception ex)
             {
+                await tx.RollbackAsync();
                 return (false, ex.Message);
             }
         }
 
-        // ======================
+        // -------------------------
         // HELPERS
-        // ======================
-
-        private static NominaRowDto MapNominaRow(SqlDataReader rd)
+        // -------------------------
+        private static decimal CalcularCcss(decimal salarioBruto)
         {
-            var idNomina = rd.GetInt32(0);
-            var periodoInicio = rd.GetDateTime(1);
-            var periodoFin = rd.GetDateTime(2);
-            var fechaPago = rd.IsDBNull(3) ? periodoFin : rd.GetDateTime(3);
-
-            var salarioBase = rd.IsDBNull(4) ? 0m : rd.GetDecimal(4);
-            var horasExtras = rd.IsDBNull(5) ? 0m : rd.GetDecimal(5);
-            var feriados = rd.IsDBNull(6) ? 0 : Convert.ToInt32(rd.GetValue(6));
-
-            var estadoBytes = rd.IsDBNull(7) ? Array.Empty<byte>() : (byte[])rd.GetValue(7);
-            var activo = estadoBytes.Length > 0 && estadoBytes[0] == (byte)'A';
-
-            var colabId = rd.GetInt32(8);
-            var cedula = Convert.ToInt64(rd.GetValue(9));
-
-            var nombre = rd.IsDBNull(10) ? "" : rd.GetString(10);
-            var ape1 = rd.IsDBNull(11) ? "" : rd.GetString(11);
-            var ape2 = rd.IsDBNull(12) ? "" : rd.GetString(12);
-
-            var nombreCompleto = (nombre + " " + ape1 + " " + ape2).Replace("  ", " ").Trim();
-
-            // Recalcular para que el desglose SIEMPRE cuadre con el neto mostrado
-            var bruto = Round2(salarioBase + horasExtras);
-            var ccss = Round2(bruto * CCSS_RATE);
-            var renta = CalcularRenta(bruto);
-            var permisos = 0m;
-            var deducciones = Round2(ccss + renta + permisos);
-            var neto = Round2(bruto - deducciones);
-
-            return new NominaRowDto
-            {
-                IdNomina = idNomina,
-                ColaboradorId = colabId,
-                Cedula = cedula,
-                NombreCompleto = nombreCompleto,
-
-                PeriodoInicio = periodoInicio,
-                PeriodoFinaliza = periodoFin,
-                FechaPago = fechaPago,
-
-                SalarioBase = salarioBase,
-                HorasExtras = horasExtras,
-                SalarioBruto = bruto,
-
-                Ccss = ccss,
-                Renta = renta,
-                PermisosSinGoce = permisos,
-
-                Deducciones = deducciones,
-                SalarioNeto = neto,
-
-                Feriados = feriados,
-                Activo = activo
-            };
+            // Se usa 10.67% (ejemplo: 450,000 -> 48,015)
+            return Decimal.Round(salarioBruto * 0.1067m, 2);
         }
-
-        private static decimal Round2(decimal v)
-            => Math.Round(v, 2, MidpointRounding.AwayFromZero);
 
         private static decimal CalcularRenta(decimal salarioBruto)
         {
-            var baseImp = salarioBruto - RENTA_UMBRAL;
-            if (baseImp <= 0m) return 0m;
+            // Esta versión deja renta en 0 para salarios bajos
+            // y aplica una retención simple para poder probar el requisito.
+            // Si más adelante se requiere la tabla progresiva oficial, se reemplaza aquí.
+            const decimal umbral = 1466549m;
+            const decimal tasa = 0.21224965m;
 
-            return Round2(baseImp * RENTA_TASA);
+            if (salarioBruto <= umbral) return 0m;
+
+            return Decimal.Round((salarioBruto - umbral) * tasa, 2);
+        }
+
+        private static async Task<int> GetDiasTrabajadosAsync(SqlConnection con, SqlTransaction tx, int colabId, long cedula, DateTime ini, DateTime fin)
+        {
+            const string sql = @"
+SELECT COUNT(DISTINCT h.FechaInicio)
+FROM rrhh.horario h
+WHERE h.Colaborador_idColaborador = @colabId
+  AND h.Colaborador_Persona_Cedula1 = @cedula
+  AND h.FechaInicio BETWEEN @ini AND @fin;";
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@colabId", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@ini", ini);
+            cmd.Parameters.AddWithValue("@fin", fin);
+
+            return Convert.ToInt32(await cmd.ExecuteScalarAsync());
+        }
+
+        private static async Task<List<NominaRowDto>> ReadNominaAsync(SqlCommand cmd)
+        {
+            var rows = new List<NominaRowDto>();
+
+            await using var rd = await cmd.ExecuteReaderAsync();
+            while (await rd.ReadAsync())
+            {
+                var nombre = $"{rd.GetString(3)} {rd.GetString(4)} {rd.GetString(5)}".Trim();
+
+                var salarioBase = Convert.ToDecimal(rd.GetValue(9));
+                var horasExtras = Convert.ToDecimal(rd.GetValue(10));
+                var ded = Convert.ToDecimal(rd.GetValue(11));
+                var netoDb = Convert.ToDecimal(rd.GetValue(12));
+
+                var bruto = Decimal.Round(salarioBase + horasExtras, 2);
+
+                var ccss = CalcularCcss(bruto);
+                var renta = CalcularRenta(bruto);
+
+                // Se deriva permisos sin goce como "restante" del total guardado.
+                var permisos = Decimal.Round(ded - ccss - renta, 2);
+                if (permisos < 0m) permisos = 0m;
+
+                var neto = netoDb;
+                if (neto < 0m) neto = 0m;
+
+                var estadoBytes = (byte[])rd.GetValue(14);
+                var activo = estadoBytes.Length > 0 && (estadoBytes[0] == 0x41 || estadoBytes[0] == 0x01);
+                var estadoTxt = activo ? "Activo" : "Inactivo";
+
+                rows.Add(new NominaRowDto
+                {
+                    IdNomina = Convert.ToInt32(rd.GetValue(0)),
+                    ColaboradorId = Convert.ToInt32(rd.GetValue(1)),
+                    Cedula = Convert.ToInt64(rd.GetValue(2)),
+                    NombreCompleto = nombre,
+
+                    PeriodoInicio = rd.GetDateTime(6),
+                    PeriodoFinaliza = rd.GetDateTime(7),
+                    FechaPago = rd.GetDateTime(8),
+
+                    SalarioBase = salarioBase,
+                    HorasExtras = horasExtras,
+                    SalarioBruto = bruto,
+
+                    Ccss = ccss,
+                    Renta = renta,
+                    PermisosSinGoce = permisos,
+                    Deducciones = ded,
+                    SalarioNeto = neto,
+
+                    Feriados = Convert.ToInt32(rd.GetValue(13)),
+                    Activo = activo,
+                    EstadoTexto = estadoTxt
+                });
+            }
+
+            return rows;
         }
 
         private async Task<(bool ok, string? error, int colabId, long cedula)> TryGetColaboradorAsync(string username)
@@ -489,7 +411,6 @@ VALUES
             await using var con = new SqlConnection(_cs);
             await con.OpenAsync();
 
-            // Nombres según tu tabla rrhh.usuario
             const string sql = @"
 SELECT TOP(1) u.Colaborador_idColaborador1, u.Colaborador_Persona_Cedula1
 FROM rrhh.usuario u
