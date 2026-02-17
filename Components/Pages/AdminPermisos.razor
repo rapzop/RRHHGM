@@ -1,0 +1,171 @@
+﻿@page "/admin/permisos"
+@using System.Globalization
+@using RRHHGM.Components.Permisos
+@inject PermisoService PermisoService
+
+<h3>Permisos (Admin)</h3>
+
+<div style="display:flex; gap:12px; align-items:end; flex-wrap:wrap; margin-bottom:12px;">
+    <div>
+        <label><b>Desde</b></label><br />
+        <input type="date" @bind-value="Desde" @bind-value:format="yyyy-MM-dd" />
+    </div>
+
+    <div>
+        <label><b>Hasta</b></label><br />
+        <input type="date" @bind-value="Hasta" @bind-value:format="yyyy-MM-dd" />
+    </div>
+
+    <div>
+        <label><b>Estado</b></label><br />
+        <select @bind="EstadoFiltro">
+            <option value="">Todos</option>
+            <option value="P">Pendiente</option>
+            <option value="A">Aprobado</option>
+            <option value="R">Rechazado</option>
+        </select>
+    </div>
+
+    <button class="btn btn-primary" @onclick="Cargar">Cargar</button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(MsgOk))
+{
+    <div style="color:green; margin-bottom:10px;">@MsgOk</div>
+}
+@if (!string.IsNullOrWhiteSpace(MsgError))
+{
+    <div style="color:#b00020; margin-bottom:10px;">@MsgError</div>
+}
+
+<div style="overflow:auto; border:1px solid #e6e6e6; border-radius:10px;">
+    <table style="width:100%; border-collapse:collapse; min-width:1100px;">
+        <thead>
+            <tr style="background:#f5f6f8;">
+                <th style="text-align:left; padding:8px;">Solicitud</th>
+                <th style="text-align:center; padding:8px;">ColabId</th>
+                <th style="text-align:center; padding:8px;">Cédula</th>
+                <th style="text-align:left; padding:8px;">Colaborador</th>
+                <th style="text-align:left; padding:8px;">Tipo</th>
+                <th style="text-align:left; padding:8px;">Inicio</th>
+                <th style="text-align:left; padding:8px;">Finaliza</th>
+                <th style="text-align:right; padding:8px;">Cantidad</th>
+                <th style="text-align:center; padding:8px;">Hora</th>
+                <th style="text-align:center; padding:8px;">Goce</th>
+                <th style="text-align:left; padding:8px;">Estado</th>
+                <th style="text-align:center; padding:8px;">Acciones</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var p in Rows)
+            {
+                <tr style="border-top:1px solid #e6e6e6;">
+                    <td style="padding:8px;">@D(p.FechaSolicitud)</td>
+                    <td style="padding:8px; text-align:center;">@p.ColaboradorId</td>
+                    <td style="padding:8px; text-align:center;">@p.Cedula</td>
+                    <td style="padding:8px;">@p.NombreCompleto</td>
+                    <td style="padding:8px;">@p.TipoPermisoDesc</td>
+                    <td style="padding:8px;">@D(p.FechaInicio)</td>
+                    <td style="padding:8px;">@D(p.FechaFinaliza)</td>
+
+                    <td style="padding:8px; text-align:right;">
+                        @if (p.HoraPermiso.HasValue)
+                        {
+                            <span>@p.DiasPermiso horas</span>
+                        }
+                        else
+                        {
+                            <span>@p.DiasPermiso días</span>
+                        }
+                    </td>
+
+                    <td style="padding:8px; text-align:center;">@H(p.HoraPermiso)</td>
+                    <td style="padding:8px; text-align:center;">@(p.ConGoceSalarial ? "Sí" : "No")</td>
+                    <td style="padding:8px;">@p.EstadoDesc</td>
+
+                    <td style="padding:8px; text-align:center; white-space:nowrap;">
+                        @if (p.EstadoCode == 'P')
+                        {
+                            <button class="btn btn-sm btn-primary" style="margin-right:6px;" @onclick="() => Aprobar(p.Key)">Aprobar</button>
+                            <button class="btn btn-sm btn-secondary" @onclick="() => Rechazar(p.Key)">Rechazar</button>
+                        }
+                        else
+                        {
+                            <span>-</span>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private readonly CultureInfo _cr = new("es-CR");
+
+    private DateTime Desde = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime Hasta = DateTime.Today;
+
+    private string? EstadoFiltro = "P";
+
+    private List<PermisoRowDto> Rows = new();
+
+    private string? MsgOk;
+    private string? MsgError;
+
+    private string D(DateTime d) => d.ToString("dd/MM/yyyy", _cr);
+    private static string H(TimeSpan? t) => t.HasValue ? t.Value.ToString(@"hh\:mm") : "-";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Cargar();
+    }
+
+    private async Task Cargar()
+    {
+        MsgOk = null;
+        MsgError = null;
+
+        var (ok, error, list) = await PermisoService.GetPendientesAsync(Desde, Hasta, EstadoFiltro);
+        if (!ok)
+        {
+            MsgError = error ?? "No se pudo cargar.";
+            Rows.Clear();
+            return;
+        }
+
+        Rows = list;
+    }
+
+    private async Task Aprobar(PermisoKeyDto key)
+    {
+        MsgOk = null;
+        MsgError = null;
+
+        var (ok, err) = await PermisoService.AprobarAsync(key);
+        if (!ok)
+        {
+            MsgError = err ?? "No se pudo aprobar.";
+            return;
+        }
+
+        MsgOk = "Permiso aprobado.";
+        await Cargar();
+    }
+
+    private async Task Rechazar(PermisoKeyDto key)
+    {
+        MsgOk = null;
+        MsgError = null;
+
+        var (ok, err) = await PermisoService.RechazarAsync(key);
+        if (!ok)
+        {
+            MsgError = err ?? "No se pudo rechazar.";
+            return;
+        }
+
+        MsgOk = "Permiso rechazado.";
+        await Cargar();
+    }
+}

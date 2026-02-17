@@ -23,6 +23,8 @@ builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<RRHHGM.Components.Asistencia.AsistenciaService>();
 //Nomina
 builder.Services.AddScoped<RRHHGM.Components.Nomina.NominaService>();
+//Permisos
+builder.Services.AddScoped<RRHHGM.Components.Permisos.PermisoService>();
 //
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();

@@ -1,6 +1,284 @@
 ﻿@page "/colaborador/permisos"
-@rendermode InteractiveServer
-@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Colaborador")]
+@using System.Globalization
+@using Microsoft.AspNetCore.Components.Authorization
+@using RRHHGM.Components.Permisos
+@inject PermisoService PermisoService
 
-<h3>Permisos</h3>
-<p>Módulo en construcción.</p>
+<h3>Permisos (Colaborador)</h3>
+
+@if (!string.IsNullOrWhiteSpace(MsgOk))
+{
+    <div style="color:green; margin-bottom:10px;">@MsgOk</div>
+}
+@if (!string.IsNullOrWhiteSpace(MsgError))
+{
+    <div style="color:#b00020; margin-bottom:10px;">@MsgError</div>
+}
+
+<div style="border:1px solid #e6e6e6; border-radius:10px; padding:12px; margin-bottom:16px;">
+    <h5>Crear solicitud</h5>
+
+    <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:end;">
+        <div>
+            <label><b>Tipo</b></label><br />
+            <select @bind="TipoPermisoId">
+                @foreach (var t in Tipos)
+                {
+                    <option value="@t.IdPermiso">@t.Descripcion</option>
+                }
+            </select>
+        </div>
+
+        <div style="display:flex; gap:8px; align-items:center;">
+            <input type="checkbox" @bind="EsPorHoras" />
+            <label style="margin:0;"><b>Solicitud por horas</b></label>
+        </div>
+
+        <div style="display:flex; gap:8px; align-items:center;">
+            <input type="checkbox" @bind="ConGoceSalarial" />
+            <label style="margin:0;"><b>Con goce salarial</b></label>
+        </div>
+    </div>
+
+    <div style="margin-top:12px; display:flex; gap:12px; flex-wrap:wrap; align-items:end;">
+        @if (EsPorHoras)
+        {
+            <div>
+                <label><b>Fecha</b></label><br />
+                <input type="date" @bind-value="FechaUnica" @bind-value:format="yyyy-MM-dd" />
+            </div>
+
+            <div>
+                <label><b>Horas</b></label><br />
+                <input type="number" min="1" max="12" @bind="Horas" style="width:90px;" />
+            </div>
+
+            <div>
+                <label><b>Hora inicio</b></label><br />
+                <input type="time" @bind-value="HoraInicio" @bind-value:format="HH:mm" step="60" />
+            </div>
+        }
+        else
+        {
+            <div>
+                <label><b>Fecha inicio</b></label><br />
+                <input type="date" @bind-value="FechaInicio" @bind-value:format="yyyy-MM-dd" />
+            </div>
+
+            <div>
+                <label><b>Fecha finaliza</b></label><br />
+                <input type="date" @bind-value="FechaFinaliza" @bind-value:format="yyyy-MM-dd" />
+            </div>
+        }
+
+        <button class="btn btn-primary" @onclick="CrearSolicitud">Enviar</button>
+    </div>
+
+    <small style="opacity:.85;">
+        En solicitudes por horas: <b>DiasPermiso</b> guarda la cantidad de horas y <b>HoraPermiso</b> guarda el inicio.
+    </small>
+</div>
+
+<div style="display:flex; gap:12px; align-items:end; flex-wrap:wrap; margin-bottom:12px;">
+    <div>
+        <label><b>Desde</b></label><br />
+        <input type="date" @bind-value="Desde" @bind-value:format="yyyy-MM-dd" />
+    </div>
+
+    <div>
+        <label><b>Hasta</b></label><br />
+        <input type="date" @bind-value="Hasta" @bind-value:format="yyyy-MM-dd" />
+    </div>
+
+    <div>
+        <label><b>Estado</b></label><br />
+        <select @bind="EstadoFiltro">
+            <option value="">Todos</option>
+            <option value="P">Pendiente</option>
+            <option value="A">Aprobado</option>
+            <option value="R">Rechazado</option>
+        </select>
+    </div>
+
+    <button class="btn btn-primary" @onclick="CargarMisPermisos">Cargar</button>
+</div>
+
+<div style="overflow:auto; border:1px solid #e6e6e6; border-radius:10px;">
+    <table style="width:100%; border-collapse:collapse; min-width:1000px;">
+        <thead>
+            <tr style="background:#f5f6f8;">
+                <th style="text-align:left; padding:8px;">Solicitud</th>
+                <th style="text-align:left; padding:8px;">Tipo</th>
+                <th style="text-align:left; padding:8px;">Inicio</th>
+                <th style="text-align:left; padding:8px;">Finaliza</th>
+                <th style="text-align:right; padding:8px;">Cantidad</th>
+                <th style="text-align:center; padding:8px;">Hora</th>
+                <th style="text-align:center; padding:8px;">Goce</th>
+                <th style="text-align:left; padding:8px;">Estado</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var p in Rows)
+            {
+                <tr style="border-top:1px solid #e6e6e6;">
+                    <td style="padding:8px;">@D(p.FechaSolicitud)</td>
+                    <td style="padding:8px;">@p.TipoPermisoDesc</td>
+                    <td style="padding:8px;">@D(p.FechaInicio)</td>
+                    <td style="padding:8px;">@D(p.FechaFinaliza)</td>
+
+                    <td style="padding:8px; text-align:right;">
+                        @if (p.HoraPermiso.HasValue)
+                        {
+                            <span>@p.DiasPermiso horas</span>
+                        }
+                        else
+                        {
+                            <span>@p.DiasPermiso días</span>
+                        }
+                    </td>
+
+                    <td style="padding:8px; text-align:center;">@H(p.HoraPermiso)</td>
+                    <td style="padding:8px; text-align:center;">@(p.ConGoceSalarial ? "Sí" : "No")</td>
+                    <td style="padding:8px;">@p.EstadoDesc</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+
+    private readonly CultureInfo _cr = new("es-CR");
+
+    private string UserName = string.Empty;
+
+    private List<TipoPermisoDto> Tipos = new();
+    private int TipoPermisoId = 1;
+
+    private bool EsPorHoras = true;
+    private bool ConGoceSalarial = true;
+
+    private DateTime FechaUnica = DateTime.Today;
+    private int Horas = 3;
+    private TimeOnly? HoraInicio = new TimeOnly(8, 0);
+
+    private DateTime FechaInicio = DateTime.Today;
+    private DateTime FechaFinaliza = DateTime.Today;
+
+    private DateTime Desde = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime Hasta = DateTime.Today;
+    private string? EstadoFiltro = "";
+
+    private List<PermisoRowDto> Rows = new();
+
+    private string? MsgOk;
+    private string? MsgError;
+
+    private string D(DateTime d) => d.ToString("dd/MM/yyyy", _cr);
+    private static string H(TimeSpan? t) => t.HasValue ? t.Value.ToString(@"hh\:mm") : "-";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarUsuario();
+        await CargarTipos();
+        await CargarMisPermisos();
+    }
+
+    private async Task CargarUsuario()
+    {
+        if (AuthenticationStateTask is null)
+            return;
+
+        var auth = await AuthenticationStateTask;
+        UserName = auth.User?.Identity?.Name ?? string.Empty;
+    }
+
+    private async Task CargarTipos()
+    {
+        var (ok, err, list) = await PermisoService.GetTiposAsync();
+        if (!ok)
+        {
+            MsgError = err ?? "No se pudieron cargar los tipos.";
+            return;
+        }
+
+        Tipos = list;
+        if (Tipos.Count > 0)
+            TipoPermisoId = Tipos[0].IdPermiso;
+    }
+
+    private async Task CrearSolicitud()
+    {
+        MsgOk = null;
+        MsgError = null;
+
+        if (string.IsNullOrWhiteSpace(UserName))
+        {
+            MsgError = "No se pudo obtener el usuario autenticado.";
+            return;
+        }
+
+        if (EsPorHoras)
+        {
+            var hora = HoraInicio?.ToTimeSpan();
+
+            var (ok, err) = await PermisoService.CrearSolicitudAsync(
+                username: UserName,
+                fechaInicio: FechaUnica.Date,
+                fechaFinaliza: FechaUnica.Date,
+                tipoPermisoId: TipoPermisoId,
+                conGoceSalarial: ConGoceSalarial,
+                horas: Horas,
+                horaPermiso: hora
+            );
+
+            if (!ok)
+            {
+                MsgError = err ?? "No se pudo crear la solicitud.";
+                return;
+            }
+
+            MsgOk = "Solicitud creada correctamente.";
+            await CargarMisPermisos();
+        }
+        else
+        {
+            var (ok, err) = await PermisoService.CrearSolicitudAsync(
+                username: UserName,
+                fechaInicio: FechaInicio.Date,
+                fechaFinaliza: FechaFinaliza.Date,
+                tipoPermisoId: TipoPermisoId,
+                conGoceSalarial: ConGoceSalarial
+            );
+
+            if (!ok)
+            {
+                MsgError = err ?? "No se pudo crear la solicitud.";
+                return;
+            }
+
+            MsgOk = "Solicitud creada correctamente.";
+            await CargarMisPermisos();
+        }
+    }
+
+    private async Task CargarMisPermisos()
+    {
+        MsgOk = null;
+        MsgError = null;
+
+        if (string.IsNullOrWhiteSpace(UserName))
+            return;
+
+        var (ok, err, list) = await PermisoService.GetMisPermisosAsync(UserName, Desde, Hasta, EstadoFiltro);
+        if (!ok)
+        {
+            MsgError = err ?? "No se pudieron cargar los permisos.";
+            Rows.Clear();
+            return;
+        }
+
+        Rows = list;
+    }
+}
