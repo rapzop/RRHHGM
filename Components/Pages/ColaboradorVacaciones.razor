@@ -1,6 +1,227 @@
 ﻿@page "/colaborador/vacaciones"
 @rendermode InteractiveServer
-@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Colaborador")]
+@using RRHHGM.Components.Vacaciones
+@using Microsoft.AspNetCore.Components.Authorization
+@inject VacacionesService VacacionesService
+@inject AuthenticationStateProvider AuthenticationStateProvider
 
-<h3>Vacaciones</h3>
-<p>Módulo en construcción.</p>
+<div class="rrhh-title">Vacaciones (Colaborador)</div>
+
+@if (!string.IsNullOrWhiteSpace(_debug))
+{
+    <div class="rrhh-card" style="padding:10px 12px;">
+        <span class="rrhh-subtle"><b>Debug:</b> @_debug</span>
+    </div>
+}
+
+@if (!string.IsNullOrWhiteSpace(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+@if (!string.IsNullOrWhiteSpace(_ok))
+{
+    <div class="alert alert-success">@_ok</div>
+}
+
+<div class="rrhh-card">
+    <div class="rrhh-title" style="font-size:16px; margin-bottom:6px;">Crear solicitud</div>
+
+    <div class="rrhh-grid">
+        <div class="rrhh-col-3">
+            <label class="form-label">Fecha inicio</label>
+            <input type="date" class="form-control" @bind-value="_fechaInicio" @bind-value:format="yyyy-MM-dd" />
+        </div>
+        <div class="rrhh-col-3">
+            <label class="form-label">Fecha finaliza</label>
+            <input type="date" class="form-control" @bind-value="_fechaFin" @bind-value:format="yyyy-MM-dd" />
+        </div>
+        <div class="rrhh-col-3">
+            <label class="form-label">Saldo disponible</label>
+            <input class="form-control" value="@($"{_saldo} días")" readonly />
+        </div>
+        <div class="rrhh-col-3">
+            <button class="btn-rrhh btn-rrhh-primary" style="width:100%;" type="button" @onclick="EnviarSolicitud" disabled="@_busy">
+                @_btnEnviar
+            </button>
+        </div>
+    </div>
+
+    <div class="rrhh-subtle" style="margin-top:10px;">
+        Se valida: (1) saldo disponible, (2) feriados (si existe tabla), (3) rango de fechas.
+    </div>
+</div>
+
+<div class="rrhh-card">
+    <div class="rrhh-grid">
+        <div class="rrhh-col-3">
+            <label class="form-label">Desde</label>
+            <input type="date" class="form-control" @bind-value="_desde" @bind-value:format="yyyy-MM-dd" />
+        </div>
+        <div class="rrhh-col-3">
+            <label class="form-label">Hasta</label>
+            <input type="date" class="form-control" @bind-value="_hasta" @bind-value:format="yyyy-MM-dd" />
+        </div>
+        <div class="rrhh-col-3">
+            <label class="form-label">Estado</label>
+            <select class="form-select" @bind="_estado">
+                <option>Todos</option>
+                <option>Pendiente</option>
+                <option>Aprobado</option>
+                <option>Rechazado</option>
+            </select>
+        </div>
+        <div class="rrhh-col-3">
+            <button class="btn-rrhh btn-rrhh-primary" style="width:100%;" type="button" @onclick="Cargar" disabled="@_busy">
+                Cargar
+            </button>
+        </div>
+    </div>
+
+    <div style="margin-top:14px;">
+        <table class="rrhh-table">
+            <thead>
+                <tr>
+                    <th>Solicitud</th>
+                    <th>Inicio</th>
+                    <th>Finaliza</th>
+                    <th>Cantidad</th>
+                    <th>Estado</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (_list.Count == 0)
+                {
+                    <tr><td colspan="5" class="text-muted">Sin datos</td></tr>
+                }
+                else
+                {
+                    @foreach (var v in _list)
+                    {
+                        <tr>
+                            <td>@v.FechaSolicitud.ToString("dd/MM/yyyy HH:mm")</td>
+                            <td>@v.FechaInicio.ToString("dd/MM/yyyy")</td>
+                            <td>@v.FechaFin.ToString("dd/MM/yyyy")</td>
+                            <td>@($"{v.CantidadDias} días")</td>
+                            <td>
+                                <span class="estado @(v.EstadoDesc == "Aprobado" ? "estado-a" : v.EstadoDesc == "Rechazado" ? "estado-r" : "estado-p")">
+                                    @v.EstadoDesc
+                                </span>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private string _username = "";
+    private bool _busy;
+    private string _btnEnviar = "Enviar";
+
+    private string? _error;
+    private string? _ok;
+    private string? _debug;
+
+    private DateTime _fechaInicio = DateTime.Today;
+    private DateTime _fechaFin = DateTime.Today;
+
+    private DateTime _desde = DateTime.Today.AddDays(-15);
+    private DateTime _hasta = DateTime.Today;
+    private string _estado = "Todos";
+
+    private int _saldo;
+    private List<VacacionRowDto> _list = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        _username = auth.User?.Identity?.Name ?? "";
+
+        _debug = $"Init: username='{_username}'";
+        await RefrescarSaldo();
+        await Cargar(clearMessages: false);
+    }
+
+    private async Task RefrescarSaldo()
+    {
+        if (string.IsNullOrWhiteSpace(_username))
+        {
+            _error = "No se pudo obtener el usuario logueado (Identity.Name vacío).";
+            return;
+        }
+
+        var (ok, err, saldo) = await VacacionesService.GetSaldoAsync(_username, _fechaInicio);
+        if (!ok) _error = err;
+        else _saldo = saldo;
+    }
+
+    private async Task EnviarSolicitud()
+    {
+        _error = null;
+        _ok = null;
+
+        _busy = true;
+        _btnEnviar = "Enviando...";
+        _debug = $"Click Enviar: user='{_username}', ini={_fechaInicio:yyyy-MM-dd}, fin={_fechaFin:yyyy-MM-dd}";
+
+        try
+        {
+            await RefrescarSaldo();
+
+            var (ok, err) = await VacacionesService.CrearSolicitudAsync(_username, _fechaInicio, _fechaFin);
+            if (!ok)
+            {
+                _error = err;
+                _debug += $" | Resultado=FALLÓ: {err}";
+            }
+            else
+            {
+                _ok = "Solicitud enviada.";
+                _debug += " | Resultado=OK";
+            }
+
+            await RefrescarSaldo();
+
+            // IMPORTANTE: no borrar _ok/_error aquí, porque si el INSERT falla,
+            // el usuario necesita ver el mensaje.
+            await Cargar(clearMessages: false);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.ToString();
+            _debug += $" | EX: {ex.Message}";
+        }
+        finally
+        {
+            _btnEnviar = "Enviar";
+            _busy = false;
+        }
+    }
+
+    private async Task Cargar() => await Cargar(clearMessages: true);
+
+    private async Task Cargar(bool clearMessages)
+    {
+        if (clearMessages)
+        {
+            _error = null;
+            _ok = null;
+        }
+
+        if (string.IsNullOrWhiteSpace(_username)) return;
+
+        _busy = true;
+        try
+        {
+            var (ok, err, list) = await VacacionesService.GetMisVacacionesAsync(_username, _desde, _hasta, _estado);
+            if (!ok) _error = err;
+            else _list = list;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

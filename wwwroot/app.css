@@ -1206,4 +1206,240 @@ a {
     }
 
 
+/* Botones modernos, consistentes y más “clickables” */
+.btn-rrhh {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .45rem;
+    padding: .55rem 1.05rem;
+    min-height: 38px;
+    border-radius: 10px;
+    font-weight: 600;
+    letter-spacing: .2px;
+    border: 1px solid rgba(0, 0, 0, .08);
+    box-shadow: 0 8px 18px rgba(0, 0, 0, .08);
+    transition: transform .06s ease, box-shadow .18s ease, filter .18s ease;
+    user-select: none;
+}
+
+    .btn-rrhh:hover {
+        filter: brightness(0.98);
+        box-shadow: 0 10px 22px rgba(0, 0, 0, .12);
+    }
+
+    .btn-rrhh:active {
+        transform: translateY(1px);
+    }
+
+    .btn-rrhh:disabled,
+    .btn-rrhh.disabled {
+        opacity: .55;
+        cursor: not-allowed;
+        box-shadow: none;
+    }
+
+/* Azul (acciones principales: Enviar/Cargar) */
+.btn-rrhh-primary {
+    background: #1976d2;
+    color: #fff;
+}
+
+/* Verde (acciones de éxito/aprobación, si las tenés en Admin) */
+.btn-rrhh-success {
+    background: #2e7d32;
+    color: #fff;
+}
+
+/* Gris (acciones secundarias/cancelar/limpiar) */
+.btn-rrhh-secondary {
+    background: #eef2f7;
+    color: #111827;
+}
+
+/* Botones modernos, consistentes y más “clickables” */
+.btn-rrhh {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .45rem;
+    padding: .55rem 1.05rem;
+    min-height: 38px;
+    min-width: 110px;
+    border-radius: 10px;
+    font-weight: 600;
+    letter-spacing: .2px;
+    border: 1px solid rgba(0, 0, 0, .08);
+    box-shadow: 0 8px 18px rgba(0, 0, 0, .08);
+    transition: transform .06s ease, box-shadow .18s ease, filter .18s ease;
+    user-select: none;
+}
+
+    .btn-rrhh:hover {
+        filter: brightness(0.98);
+        box-shadow: 0 10px 22px rgba(0, 0, 0, .12);
+    }
+
+    .btn-rrhh:active {
+        transform: translateY(1px);
+    }
+
+    .btn-rrhh:disabled,
+    .btn-rrhh.disabled {
+        opacity: .55;
+        cursor: not-allowed;
+        box-shadow: none;
+    }
+
+/* Azul (acciones principales: Enviar/Cargar) */
+.btn-rrhh-primary {
+    background: #1976d2;
+    color: #fff;
+}
+
+/* Verde (acciones de éxito/aprobación) */
+.btn-rrhh-success {
+    background: #2e7d32;
+    color: #fff;
+}
+
+/* Gris (acciones secundarias) */
+.btn-rrhh-secondary {
+    background: #eef2f7;
+    color: #111827;
+}
+
+
+
+
+/* ---- Vacaciones UI ---- */
+.rrhh-card {
+    background: #f7fbff;
+    border: 1px solid #d7e6f7;
+    border-radius: 14px;
+    padding: 18px;
+    box-shadow: 0 1px 8px rgba(0,0,0,.06);
+    margin-bottom: 16px;
+}
+
+.rrhh-title {
+    font-size: 20px;
+    font-weight: 700;
+    margin-bottom: 10px;
+}
+
+.rrhh-subtle {
+    color: #5b6b7a;
+    font-size: 13px;
+}
+
+.rrhh-grid {
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    gap: 12px;
+    align-items: end;
+}
+
+.rrhh-col-3 {
+    grid-column: span 3;
+}
+
+.rrhh-col-4 {
+    grid-column: span 4;
+}
+
+.rrhh-col-6 {
+    grid-column: span 6;
+}
+
+.rrhh-col-12 {
+    grid-column: span 12;
+}
+
+@media (max-width: 1000px) {
+    .rrhh-col-3, .rrhh-col-4, .rrhh-col-6 {
+        grid-column: span 12;
+    }
+}
+
+.btn-rrhh {
+    border: none;
+    border-radius: 12px;
+    padding: 10px 16px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform .05s ease, opacity .2s ease;
+}
+
+    .btn-rrhh:active {
+        transform: translateY(1px);
+    }
+
+    .btn-rrhh[disabled] {
+        opacity: .55;
+        cursor: not-allowed;
+    }
+
+.btn-rrhh-primary {
+    background: #1f6feb;
+    color: white;
+}
+
+.btn-rrhh-success {
+    background: #2ea043;
+    color: white;
+}
+
+.btn-rrhh-danger {
+    background: #d1242f;
+    color: white;
+}
+
+.rrhh-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    overflow: hidden;
+    border-radius: 12px;
+    border: 1px solid #e6eef7;
+}
+
+    .rrhh-table th {
+        background: #eef6ff;
+        text-align: left;
+        font-weight: 800;
+        padding: 10px;
+        font-size: 13px;
+    }
+
+    .rrhh-table td {
+        padding: 10px;
+        border-top: 1px solid #eef2f6;
+        font-size: 13px;
+    }
+
+.estado {
+    display: inline-block;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-weight: 800;
+    font-size: 12px;
+}
+
+.estado-p {
+    background: #fff3cd;
+    color: #7a5a00;
+}
+
+.estado-a {
+    background: #d1fae5;
+    color: #065f46;
+}
+
+.estado-r {
+    background: #fee2e2;
+    color: #7f1d1d;
+}
+
+
 

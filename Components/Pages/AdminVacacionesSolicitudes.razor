@@ -1,6 +1,177 @@
-﻿@page "/admin/vacaciones/solicitudes"
+﻿@page "/admin/vacaciones"
 @rendermode InteractiveServer
-@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@using RRHHGM.Components.Vacaciones
+@inject VacacionesService VacacionesService
 
-<h3>Solicitudes de Vacaciones</h3>
-<p>Aprobar/rechazar vacaciones y notificar al colaborador.</p>
+<div class="rrhh-title">Vacaciones (Admin)</div>
+
+@if (!string.IsNullOrWhiteSpace(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+@if (!string.IsNullOrWhiteSpace(_ok))
+{
+    <div class="alert alert-success">@_ok</div>
+}
+
+<div class="rrhh-card">
+    <div class="rrhh-grid">
+        <div class="rrhh-col-3">
+            <label class="form-label">Desde</label>
+            <input type="date" class="form-control" @bind-value="_desde" @bind-value:format="yyyy-MM-dd" />
+        </div>
+        <div class="rrhh-col-3">
+            <label class="form-label">Hasta</label>
+            <input type="date" class="form-control" @bind-value="_hasta" @bind-value:format="yyyy-MM-dd" />
+        </div>
+        <div class="rrhh-col-3">
+            <label class="form-label">Estado</label>
+            <select class="form-select" @bind="_estado">
+                <option>Todos</option>
+                <option>Pendiente</option>
+                <option>Aprobado</option>
+                <option>Rechazado</option>
+            </select>
+        </div>
+        <div class="rrhh-col-3">
+            <button class="btn-rrhh btn-rrhh-primary" style="width:100%;" type="button" @onclick="Cargar" disabled="@_busy">
+                Cargar
+            </button>
+        </div>
+    </div>
+</div>
+
+<div class="rrhh-card">
+    <table class="rrhh-table">
+        <thead>
+            <tr>
+                <th>Solicitud</th>
+                <th>ColabId</th>
+                <th>Cédula</th>
+                <th>Colaborador</th>
+                <th>Inicio</th>
+                <th>Finaliza</th>
+                <th>Cantidad</th>
+                <th>Estado</th>
+                <th style="width: 240px;">Acciones</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_list.Count == 0)
+            {
+                <tr><td colspan="9" class="text-muted">Sin datos</td></tr>
+            }
+            else
+            {
+                @foreach (var v in _list)
+                {
+                    <tr>
+                        <td>@v.FechaSolicitud.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td>@v.ColaboradorId</td>
+                        <td>@v.Cedula</td>
+                        <td>@v.NombreCompleto</td>
+                        <td>@v.FechaInicio.ToString("dd/MM/yyyy")</td>
+                        <td>@v.FechaFin.ToString("dd/MM/yyyy")</td>
+                        <td>@($"{v.CantidadDias} días")</td>
+                        <td>
+                            <span class="estado @(v.EstadoDesc == "Aprobado" ? "estado-a" : v.EstadoDesc == "Rechazado" ? "estado-r" : "estado-p")">
+                                @v.EstadoDesc
+                            </span>
+                        </td>
+                        <td>
+                            <div style="display:flex; gap:10px; justify-content:flex-end;">
+                                <button class="btn-rrhh btn-rrhh-success" type="button"
+                                        @onclick="() => Aprobar(v)" disabled="@(_busy || !EsPendiente(v))">
+                                    Aprobar
+                                </button>
+                                <button class="btn-rrhh btn-rrhh-danger" type="button"
+                                        @onclick="() => Rechazar(v)" disabled="@(_busy || !EsPendiente(v))">
+                                    Rechazar
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private bool _busy;
+    private string? _error;
+    private string? _ok;
+
+    private DateTime _desde = DateTime.Today.AddDays(-30);
+    private DateTime _hasta = DateTime.Today;
+    private string _estado = "Pendiente";
+
+    private List<VacacionRowDto> _list = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Cargar();
+    }
+
+    private bool EsPendiente(VacacionRowDto v)
+        => v.EstadoDesc?.Trim().Equals("Pendiente", StringComparison.OrdinalIgnoreCase) == true
+           || v.EstadoCode == 'P';
+
+    private async Task Cargar()
+    {
+        _error = null;
+        // _ok se deja para que no se borre el mensaje después de aprobar/rechazar
+
+        _busy = true;
+        try
+        {
+            var (ok, err, list) = await VacacionesService.GetVacacionesAdminAsync(_desde, _hasta, _estado);
+            if (!ok) _error = err;
+            else _list = list;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Aprobar(VacacionRowDto v)
+    {
+        _error = null;
+        _ok = null;
+
+        _busy = true;
+        try
+        {
+            var (ok, err) = await VacacionesService.AprobarAsync(v.Key);
+            if (!ok) _error = err;
+            else _ok = "Solicitud aprobada.";
+
+            await Cargar();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Rechazar(VacacionRowDto v)
+    {
+        _error = null;
+        _ok = null;
+
+        _busy = true;
+        try
+        {
+            var (ok, err) = await VacacionesService.RechazarAsync(v.Key);
+            if (!ok) _error = err;
+            else _ok = "Solicitud rechazada.";
+
+            await Cargar();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

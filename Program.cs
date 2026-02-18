@@ -1,9 +1,10 @@
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
 using RRHHGM.Components;
-using RRHHGM.Components.Auth;
-using RRHHGM.Data;
 using RRHHGM.Components.Asistencia;
+using RRHHGM.Components.Auth;
+using RRHHGM.Components.Vacaciones;
+using RRHHGM.Data;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -25,7 +26,10 @@ builder.Services.AddScoped<RRHHGM.Components.Asistencia.AsistenciaService>();
 builder.Services.AddScoped<RRHHGM.Components.Nomina.NominaService>();
 //Permisos
 builder.Services.AddScoped<RRHHGM.Components.Permisos.PermisoService>();
+//Vacaciones
+builder.Services.AddScoped<RRHHGM.Components.Vacaciones.VacacionesService>();
 //
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 

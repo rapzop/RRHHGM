@@ -26,7 +26,7 @@
         </select>
     </div>
 
-    <button class="btn btn-primary" @onclick="Cargar">Cargar</button>
+    <button class="btn btn-primary" type="button" @onclick="Cargar">Cargar</button>
 </div>
 
 @if (!string.IsNullOrWhiteSpace(MsgOk))
@@ -86,8 +86,8 @@
                     <td style="padding:8px; text-align:center; white-space:nowrap;">
                         @if (p.EstadoCode == 'P')
                         {
-                            <button class="btn btn-sm btn-primary" style="margin-right:6px;" @onclick="() => Aprobar(p.Key)">Aprobar</button>
-                            <button class="btn btn-sm btn-secondary" @onclick="() => Rechazar(p.Key)">Rechazar</button>
+                            <button class="btn btn-sm btn-primary" style="margin-right:6px;" type="button" @onclick="() => Aprobar(p.Key)">Aprobar</button>
+                            <button class="btn btn-sm btn-secondary" type="button" @onclick="() => Rechazar(p.Key)">Rechazar</button>
                         }
                         else
                         {
