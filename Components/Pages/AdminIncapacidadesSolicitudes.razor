@@ -1,6 +1,172 @@
 ﻿@page "/admin/incapacidades/solicitudes"
-@rendermode InteractiveServer
-@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@using RRHHGM.Components.Incapacidades
+@inject IncapacidadesService IncSvc
 
-<h3>Solicitudes de Incapacidades</h3>
-<p>Aprobar/rechazar incapacidades y notificar al solicitante.</p>
+<h3>Incapacidades (Admin)</h3>
+
+@if (!string.IsNullOrWhiteSpace(_msg))
+{
+    <div class="alert @_msgClass">@_msg</div>
+}
+
+<div class="rrhh-card">
+    <div class="rrhh-row rrhh-row-3">
+        <div>
+            <label>Desde</label>
+            <input type="date" @bind="_desde" />
+        </div>
+        <div>
+            <label>Hasta</label>
+            <input type="date" @bind="_hasta" />
+        </div>
+        <div>
+            <label>Estado</label>
+            <select @bind="_estado">
+                <option>Pendiente</option>
+                <option>Todos</option>
+                <option>Aprobado</option>
+                <option>Rechazado</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="rrhh-row rrhh-row-1" style="margin-top: 12px;">
+        <button class="btn-rrhh" @onclick="CargarAsync">Cargar</button>
+    </div>
+</div>
+
+<div class="rrhh-card" style="margin-top: 12px;">
+    <table class="rrhh-table">
+        <thead>
+            <tr>
+                <th>Solicitud</th>
+                <th>ColabId</th>
+                <th>Cédula</th>
+                <th>Colaborador</th>
+                <th>Inicio</th>
+                <th>Finaliza</th>
+                <th>Días</th>
+                <th>Tipo</th>
+                <th>Motivo</th>
+                <th>Documento</th>
+                <th>Estado</th>
+                <th>Acciones</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_list.Count == 0)
+            {
+                <tr><td colspan="12">Sin datos</td></tr>
+            }
+            else
+            {
+                @foreach (var x in _list)
+                {
+                    <tr>
+                        <td>@x.FechaSolicitud.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td>@x.ColabId</td>
+                        <td>@x.Cedula</td>
+                        <td>@x.ColaboradorNombre</td>
+                        <td>@x.FechaInicio.ToString("dd/MM/yyyy")</td>
+                        <td>@x.FechaFinaliza.ToString("dd/MM/yyyy")</td>
+                        <td>@x.DiasIncapacidad</td>
+                        <td>@x.TipoDesc</td>
+                        <td>@x.Motivo</td>
+                        <td>
+                            @if (!string.IsNullOrWhiteSpace(x.DocumentoAdjunto))
+                            {
+                                <a class="btn btn-outline-primary btn-sm" href="@x.DocumentoAdjunto" target="_blank" rel="noopener noreferrer">Ver</a>
+                            }
+                            else
+                            {
+                                <span class="text-muted">-</span>
+                            }
+                        </td>
+                        <td>@x.EstadoDesc</td>
+                        <td>
+                            @if (x.EstadoDesc == "Pendiente")
+                            {
+                                <button class="btn btn-success btn-sm" @onclick="() => AprobarAsync(x)">Aprobar</button>
+                                <button class="btn btn-danger btn-sm" style="margin-left:6px;" @onclick="() => RechazarAsync(x)">Rechazar</button>
+                            }
+                            else
+                            {
+                                <span>-</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private DateTime _desde = DateTime.Today.AddMonths(-1);
+    private DateTime _hasta = DateTime.Today;
+    private string _estado = "Pendiente";
+
+    private string _msg = string.Empty;
+    private string _msgClass = "alert-info";
+
+    private List<IncapacidadesService.IncapacidadAdminRowDto> _list = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _msg = string.Empty;
+
+        if (_hasta.Date < _desde.Date)
+        {
+            _msgClass = "alert-warning";
+            _msg = "La fecha Hasta no puede ser menor a la fecha Desde.";
+            _list = new();
+            return;
+        }
+
+        var res = await IncSvc.GetIncapacidadesAdminAsync(_desde, _hasta, _estado);
+        if (!res.Ok)
+        {
+            _msgClass = "alert-danger";
+            _msg = res.Error ?? "Error cargando incapacidades.";
+            _list = new();
+            return;
+        }
+
+        _list = res.List;
+    }
+
+    private async Task AprobarAsync(IncapacidadesService.IncapacidadAdminRowDto x)
+    {
+        var res = await IncSvc.AprobarAsync(x.ColabId, x.Cedula, x.FechaInicio);
+        if (!res.Ok)
+        {
+            _msgClass = "alert-danger";
+            _msg = res.Error ?? "No se pudo aprobar.";
+            return;
+        }
+
+        _msgClass = "alert-success";
+        _msg = "Incapacidad aprobada.";
+        await CargarAsync();
+    }
+
+    private async Task RechazarAsync(IncapacidadesService.IncapacidadAdminRowDto x)
+    {
+        var res = await IncSvc.RechazarAsync(x.ColabId, x.Cedula, x.FechaInicio);
+        if (!res.Ok)
+        {
+            _msgClass = "alert-danger";
+            _msg = res.Error ?? "No se pudo rechazar.";
+            return;
+        }
+
+        _msgClass = "alert-success";
+        _msg = "Incapacidad rechazada.";
+        await CargarAsync();
+    }
+}

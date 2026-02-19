@@ -1,6 +1,322 @@
 ﻿@page "/colaborador/incapacidades"
-@rendermode InteractiveServer
-@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Colaborador")]
+@using RRHHGM.Components.Incapacidades
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Forms
+@using System.IO
 
-<h3>Incapacidades</h3>
-<p>Registrar incapacidad (motivo, fechas) y ver estado.</p>
+@inject IncapacidadesService IncSvc
+@inject AuthenticationStateProvider AuthState
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment Env
+
+<h3 class="mb-3">Incapacidades (Colaborador)</h3>
+
+@if (!string.IsNullOrWhiteSpace(_debug))
+{
+    <div class="alert alert-info py-2">@_debug</div>
+}
+
+@if (!string.IsNullOrWhiteSpace(_msg))
+{
+    <div class="alert @(_ok ? "alert-success" : "alert-danger") py-2">@_msg</div>
+}
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h5 class="card-title">Solicitar incapacidad</h5>
+
+        <div class="row g-3 align-items-end">
+            <div class="col-12 col-md-3">
+                <label class="form-label">Tipo incapacidad</label>
+                <select class="form-select" @bind="_tipoId">
+                    <option value="0">Seleccione…</option>
+                    @foreach (var t in _tipos)
+                    {
+                        <option value="@t.Id">@t.Descripcion</option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-12 col-md-3">
+                <label class="form-label">Documento (imagen o PDF)</label>
+
+                <InputFile OnChange="OnArchivoSeleccionado" accept="image/*,.pdf" class="form-control" />
+                <div class="form-text">Seleccione un archivo para que el administrador lo pueda ver.</div>
+
+                @if (!string.IsNullOrWhiteSpace(_archivoNombre))
+                {
+                    <div class="mt-1"><small>Archivo: <b>@_archivoNombre</b></small></div>
+                }
+            </div>
+
+            <div class="col-12 col-md-2">
+                <label class="form-label">Fecha inicio</label>
+                <input class="form-control" type="date" @bind="_fechaInicio" />
+            </div>
+
+            <div class="col-12 col-md-2">
+                <label class="form-label">Fecha finaliza</label>
+                <input class="form-control" type="date" @bind="_fechaFin" />
+            </div>
+
+            <div class="col-12 col-md-2 d-grid">
+                <button class="btn btn-primary" @onclick="RegistrarAsync" disabled="@_busy">
+                    @(_busy ? "Enviando…" : "Registrar")
+                </button>
+            </div>
+
+            <div class="col-12">
+                <label class="form-label">Motivo</label>
+                <input class="form-control" @bind="_motivo" placeholder="Ej: Incapacidad por gripe" />
+            </div>
+
+            <div class="col-12">
+                <small class="text-muted">
+                    Validaciones: (1) no permite fechas futuras (mañana), (2) rango de fechas,
+                    (3) no permite duplicar incapacidad para la misma persona en el mismo día.
+                </small>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        <div class="row g-3 align-items-end mb-2">
+            <div class="col-12 col-md-3">
+                <label class="form-label">Desde</label>
+                <input class="form-control" type="date" @bind="_filtroDesde" />
+            </div>
+            <div class="col-12 col-md-3">
+                <label class="form-label">Hasta</label>
+                <input class="form-control" type="date" @bind="_filtroHasta" />
+            </div>
+            <div class="col-12 col-md-3">
+                <label class="form-label">Estado</label>
+                <select class="form-select" @bind="_estado">
+                    <option value="Todos">Todos</option>
+                    <option value="Pendiente">Pendiente</option>
+                    <option value="Aprobado">Aprobado</option>
+                    <option value="Rechazado">Rechazado</option>
+                </select>
+            </div>
+            <div class="col-12 col-md-3 d-grid">
+                <button class="btn btn-primary" @onclick="CargarAsync" disabled="@_busy">
+                    @(_busy ? "Cargando…" : "Cargar")
+                </button>
+            </div>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <thead>
+                    <tr>
+                        <th>Solicitud</th>
+                        <th>Inicio</th>
+                        <th>Finaliza</th>
+                        <th>Días</th>
+                        <th>Estado</th>
+                        <th>Motivo</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (_lista is null || _lista.Count == 0)
+                    {
+                        <tr><td colspan="6" class="text-muted">Sin datos</td></tr>
+                    }
+                    else
+                    {
+                        @foreach (var it in _lista)
+                        {
+                            <tr>
+                                <td>@it.FechaSolicitud.ToString("dd/MM/yyyy HH:mm")</td>
+                                <td>@it.FechaInicio.ToString("dd/MM/yyyy")</td>
+                                <td>@it.FechaFinaliza.ToString("dd/MM/yyyy")</td>
+                                <td>@it.DiasIncapacidad</td>
+                                <td>
+                                    <span class="badge rounded-pill @EstadoBadge(it.EstadoDesc)">@it.EstadoDesc</span>
+                                </td>
+                                <td>@it.Motivo</td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@code {
+    private string? _username;
+    private string? _msg;
+    private bool _ok;
+    private bool _busy;
+    private string? _debug;
+
+    // Form
+    private DateTime _fechaInicio = DateTime.Today;
+    private DateTime _fechaFin = DateTime.Today;
+    private int _tipoId;
+    private string _motivo = string.Empty;
+    private string _documento = "/docs/incap_1.pdf"; // fallback si no se adjunta archivo
+    private IBrowserFile? _archivo;
+    private string _archivoNombre = string.Empty;
+    private List<IncapacidadesService.TipoIncapacidadOption> _tipos = new();
+
+
+
+
+    // Lista
+    private DateTime _filtroDesde = DateTime.Today.AddDays(-15);
+    private DateTime _filtroHasta = DateTime.Today;
+    private string _estado = "Todos";
+    private List<IncapacidadesService.IncapacidadRowDto> _lista = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        _username = auth.User?.Identity?.Name;
+        _debug = $"Debug: Init username='{_username}'";
+
+        var tiposRes = await IncSvc.GetTiposIncapacidadAsync();
+        if (tiposRes.Ok)
+            _tipos = tiposRes.List;
+        else
+        {
+            _ok = false;
+            _msg = tiposRes.Error ?? "No se pudieron cargar los tipos de incapacidad.";
+        }
+
+        await CargarAsync();
+    }
+
+    private async Task RegistrarAsync()
+    {
+        _msg = null;
+        _ok = false;
+
+        if (string.IsNullOrWhiteSpace(_username))
+        {
+            _msg = "Usuario no autenticado.";
+            _ok = false;
+            return;
+        }
+
+        if (_tipoId <= 0)
+        {
+            _msg = "Debe seleccionar un tipo de incapacidad.";
+            _ok = false;
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            // Si el usuario adjunta un archivo, se guarda en wwwroot/uploads/incapacidades y se usa esa ruta.
+            var docPath = await GuardarDocumentoSiExisteAsync();
+            if (!string.IsNullOrWhiteSpace(docPath))
+                _documento = docPath;
+
+            var res = await IncSvc.CrearIncapacidadParaUsuarioAsync(
+                _username,
+                _fechaInicio,
+                _fechaFin,
+                _tipoId,
+                _motivo,
+                string.IsNullOrWhiteSpace(_documento) ? null : _documento);
+
+            _ok = res.Ok;
+            _msg = res.Ok ? "Incapacidad registrada (pendiente de aprobación)." : (res.Error ?? "No se pudo registrar.");
+
+            if (res.Ok)
+            {
+                // refresca tabla
+                await CargarAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void OnArchivoSeleccionado(InputFileChangeEventArgs e)
+    {
+        _archivo = e.File;
+        _archivoNombre = _archivo?.Name ?? string.Empty;
+    }
+
+    private async Task<string?> GuardarDocumentoSiExisteAsync()
+    {
+        if (_archivo is null)
+            return null;
+
+        // Validación simple (proyecto académico)
+        var ct = (_archivo.ContentType ?? string.Empty).ToLowerInvariant();
+        var isImage = ct.StartsWith("image/");
+        var isPdf = ct == "application/pdf";
+        if (!isImage && !isPdf)
+        {
+            _msg = "Solo se permiten imágenes o PDF.";
+            return null;
+        }
+
+        // 10 MB máximo
+        const long maxBytes = 10 * 1024 * 1024;
+        if (_archivo.Size > maxBytes)
+        {
+            _msg = "El archivo es muy grande (máx 10MB).";
+            return null;
+        }
+
+        var ext = Path.GetExtension(_archivo.Name);
+        if (string.IsNullOrWhiteSpace(ext))
+            ext = isPdf ? ".pdf" : ".png";
+
+        var folder = Path.Combine(Env.WebRootPath, "uploads", "incapacidades");
+        Directory.CreateDirectory(folder);
+
+        var fileName = $"incap_{Guid.NewGuid():N}{ext}";
+        var fullPath = Path.Combine(folder, fileName);
+
+        await using var read = _archivo.OpenReadStream(maxBytes);
+        await using var write = File.Create(fullPath);
+        await read.CopyToAsync(write);
+
+        return $"/uploads/incapacidades/{fileName}";
+    }
+
+    private sealed class TipoIncapacidadOption
+    {
+        public int Id { get; set; }
+        public string Descripcion { get; set; } = string.Empty;
+    }
+    private async Task CargarAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_username))
+            return;
+
+        _busy = true;
+        try
+        {
+            var res = await IncSvc.GetMisIncapacidadesAsync(_username, _filtroDesde, _filtroHasta, _estado);
+            _lista = res.Ok ? res.List : new();
+            if (!res.Ok)
+            {
+                _ok = false;
+                _msg = res.Error ?? "No se pudieron cargar las incapacidades.";
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string EstadoBadge(string estado) => estado switch
+    {
+        "Aprobado" => "bg-success",
+        "Rechazado" => "bg-danger",
+        "Pendiente" => "bg-warning text-dark",
+        _ => "bg-secondary"
+    };
+}

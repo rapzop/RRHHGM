@@ -1,51 +1,65 @@
 ﻿using System.Data;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
 
 namespace RRHHGM.Components.Vacaciones
 {
     /// <summary>
     /// Servicio de Vacaciones.
-    /// - No modifica el esquema de la BD.
-    /// - Valida: días disponibles, feriados (si existe tabla), rango de fechas.
-    /// - Calcula días hábiles (L-V). No descuenta sábados ni domingos.
-    /// - Maneja Estado en binary(1) soportando ASCII ('P','A','R') y también (0x00/0x01/0x02).
+    /// - Calcula saldo acumulado en base a FechaIngreso (regla simple).
+    /// - Descuenta cuando la solicitud pasa a Aprobado (suma aprobados).
+    /// - No permite traslapes (fechas repetidas / rangos que se empalman) en solicitudes activas.
+    /// - Valida feriados si existe una tabla de feriados.
     /// </summary>
     public sealed class VacacionesService
     {
-        private readonly string _cs;
-
-        // Cache para detección de tabla de feriados
+        private readonly string _connectionString;
         private (string schema, string table, string dateColumn)? _feriados;
 
-        public VacacionesService(IConfiguration configuration)
+        // Estados soportados en rrhh.vacaciones.Estado (binary(1))
+        // Algunas cargas antiguas usan ASCII: 'P','A','R' => 0x50,0x41,0x52
+        // También se soporta 0x00/0x01/0x02.
+        private static readonly byte[] EstadoP_Char = CharToBinary1('P');
+        private static readonly byte[] EstadoA_Char = CharToBinary1('A');
+        private static readonly byte[] EstadoR_Char = CharToBinary1('R');
+
+        public VacacionesService(IConfiguration config)
         {
-            _cs = configuration.GetConnectionString("DefaultConnection")
-                  ?? configuration["ConnectionStrings:DefaultConnection"]
-                  ?? throw new InvalidOperationException("No se encontró ConnectionStrings:DefaultConnection");
+            _connectionString = config.GetConnectionString("DefaultConnection")
+                ?? throw new InvalidOperationException("No se encontró la cadena de conexión 'DefaultConnection'.");
         }
 
         // ============================
-        // API PÚBLICA
+        // API usada por las páginas
         // ============================
 
-        public async Task<(bool ok, string? error, int saldoDias)> GetSaldoAsync(string username, DateTime fechaCorte)
+        public async Task<int> GetSaldoAsync(string username)
+        {
+            await using var con = new SqlConnection(_connectionString);
+            await con.OpenAsync();
+
+            var (ok, colabId, cedula, error) = await TryGetColaboradorAsync(con, username);
+            if (!ok) throw new InvalidOperationException(error);
+
+            return await GetSaldoAsync(con, colabId, cedula, DateTime.Today);
+        }
+
+        // Overload para las páginas (.razor): devuelve (ok, error, saldo) y evita lanzar excepciones.
+        public async Task<(bool ok, string? error, int saldo)> GetSaldoAsync(string username, DateTime fechaReferencia)
         {
             try
             {
-                await using var con = new SqlConnection(_cs);
+                if (string.IsNullOrWhiteSpace(username))
+                    return (false, "Debe iniciar sesión.", 0);
+
+                await using var con = new SqlConnection(_connectionString);
                 await con.OpenAsync();
 
-                var (uOk, colabId, cedulaUsuario, uErr) = await TryGetColaboradorAsync(con, username);
-                if (!uOk) return (false, uErr ?? "No se pudo obtener el colaborador.", 0);
+                var (ok, colabId, cedula, err) = await TryGetColaboradorAsync(con, username);
+                if (!ok)
+                    return (false, err, 0);
 
-                var ingreso = await GetFechaIngresoAsync(con, colabId, cedulaUsuario);
-                var acumulados = CalcularDiasAcumulados(ingreso, fechaCorte.Date);
-
-                // El saldo debe considerar TODAS las vacaciones aprobadas (incluye futuras)
-                // y el cálculo se hace en días hábiles.
-                var usados = await GetDiasUsadosAprobadosAsync(con, colabId, cedulaUsuario);
-                var saldo = Math.Max(0, acumulados - usados);
-
+                var saldo = await GetSaldoAsync(con, colabId, cedula, fechaReferencia.Date);
                 return (true, null, saldo);
             }
             catch (Exception ex)
@@ -54,244 +68,340 @@ namespace RRHHGM.Components.Vacaciones
             }
         }
 
-        public async Task<(bool ok, string? error, List<VacacionRowDto> list)> GetMisVacacionesAsync(
-            string username,
-            DateTime desde,
-            DateTime hasta,
-            string? estadoFiltro)
+        public async Task<(bool ok, string? error)> CrearSolicitudAsync(string username, DateTime fechaInicio, DateTime fechaFin)
         {
-            var list = new List<VacacionRowDto>();
+            fechaInicio = fechaInicio.Date;
+            fechaFin = fechaFin.Date;
 
-            try
+            if (fechaFin < fechaInicio)
+                return (false, "La fecha fin no puede ser menor a la fecha inicio.");
+
+            await using var con = new SqlConnection(_connectionString);
+            await con.OpenAsync();
+
+            var (ok, colabId, cedula, error) = await TryGetColaboradorAsync(con, username);
+            if (!ok) return (false, error);
+
+            // 1) Validación de feriados (si existe tabla)
+            if (await RangoIncluyeFeriadoAsync(con, fechaInicio, fechaFin))
+                return (false, "No se pueden solicitar vacaciones en días feriados (según la tabla de feriados).");
+
+            // 2) Días a descontar: solo lunes a viernes
+            var cantidad = ContarDiasHabiles(fechaInicio, fechaFin);
+            if (cantidad <= 0)
+                return (false, "El rango seleccionado no contiene días hábiles (lunes a viernes).");
+
+            // 3) No permitir traslapes con solicitudes activas (Pendiente o Aprobado)
+            if (await ExisteTraslapeActivoAsync(con, colabId, cedula, fechaInicio, fechaFin))
+                return (false, "Ya existe una solicitud de vacaciones activa que se traslapa con esas fechas.");
+
+            // 4) Validación de saldo: se calcula al inicio del periodo solicitado
+            var saldoEnInicio = await GetSaldoAsync(con, colabId, cedula, fechaInicio);
+
+            // Para evitar que un colaborador meta 10 solicitudes pendientes y luego se aprueben todas,
+            // se valida contra días PENDIENTES (los aprobados ya están descontados dentro de saldoEnInicio).
+            var pendientes = await GetDiasPendientesAsync(con, colabId, cedula, fechaInicio);
+            var disponiblesParaSolicitar = Math.Max(0, saldoEnInicio - pendientes);
+
+            if (disponiblesParaSolicitar < cantidad)
             {
-                await using var con = new SqlConnection(_cs);
-                await con.OpenAsync();
-
-                var (uOk, colabId, cedulaUsuario, uErr) = await TryGetColaboradorAsync(con, username);
-                if (!uOk) return (false, uErr ?? "No se pudo obtener el colaborador.", list);
-
-                string sql =
-                    "SELECT v.FechaSolicitud, v.fechaInicio, v.FechaFin, v.CantidadDias, v.Estado, v.FechaResolucion, " +
-                    "v.Colaborador_idColaborador, v.Colaborador_Persona_Cedula, " +
-                    "LTRIM(RTRIM(COALESCE(p.Nombre,'') + ' ' + COALESCE(p.Apellido1,'') + ' ' + COALESCE(p.Apellido2,''))) AS NombreCompleto " +
-                    "FROM rrhh.vacaciones v " +
-                    "LEFT JOIN rrhh.persona p ON p.Cedula = v.Colaborador_Persona_Cedula " +
-                    "WHERE v.Colaborador_idColaborador = @colabId AND v.Colaborador_Persona_Cedula = @cedula " +
-                    "AND v.FechaSolicitud >= @desde AND v.FechaSolicitud < @hastaEx " +
-                    "AND (@estado IS NULL OR v.Estado = @estado) " +
-                    "ORDER BY v.FechaSolicitud DESC;";
-
-                await using var cmd = new SqlCommand(sql, con);
-                cmd.Parameters.AddWithValue("@colabId", colabId);
-                cmd.Parameters.AddWithValue("@cedula", cedulaUsuario);
-                cmd.Parameters.AddWithValue("@desde", desde.Date);
-                cmd.Parameters.AddWithValue("@hastaEx", hasta.Date.AddDays(1));
-
-                var est = NormalizeEstadoFiltro(estadoFiltro);
-                if (est is null) cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = DBNull.Value;
-                else cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = CharToBinary1(est.Value);
-
-                await using var rd = await cmd.ExecuteReaderAsync();
-                while (await rd.ReadAsync())
-                {
-                    list.Add(MapVacacionRow(rd));
-                }
-
-                return (true, null, list);
+                return (false, $"El colaborador no tiene días disponibles. Disponibles: {disponiblesParaSolicitar}, solicitados: {cantidad}.");
             }
-            catch (Exception ex)
+
+            // 5) Insert (Pendiente)
+            const string ins =
+                "INSERT INTO rrhh.vacaciones " +
+                "(fechaInicio, FechaFin, CantidadDias, Estado, FechaSolicitud, FechaResolucion, Colaborador_idColaborador, Colaborador_Persona_Cedula) " +
+                "VALUES (@ini, @fin, @cant, @estado, @sol, @res, @colabId, @cedula);";
+
+            await using (var cmd = new SqlCommand(ins, con))
             {
-                return (false, ex.Message, list);
-            }
-        }
-
-        public async Task<(bool ok, string? error, List<VacacionRowDto> list)> GetVacacionesAdminAsync(
-            DateTime desde,
-            DateTime hasta,
-            string? estadoFiltro)
-        {
-            var list = new List<VacacionRowDto>();
-
-            try
-            {
-                await using var con = new SqlConnection(_cs);
-                await con.OpenAsync();
-
-                string sql =
-                    "SELECT v.FechaSolicitud, v.fechaInicio, v.FechaFin, v.CantidadDias, v.Estado, v.FechaResolucion, " +
-                    "v.Colaborador_idColaborador, v.Colaborador_Persona_Cedula, " +
-                    "LTRIM(RTRIM(COALESCE(p.Nombre,'') + ' ' + COALESCE(p.Apellido1,'') + ' ' + COALESCE(p.Apellido2,''))) AS NombreCompleto " +
-                    "FROM rrhh.vacaciones v " +
-                    "LEFT JOIN rrhh.persona p ON p.Cedula = v.Colaborador_Persona_Cedula " +
-                    "WHERE v.FechaSolicitud >= @desde AND v.FechaSolicitud < @hastaEx " +
-                    "AND (@estado IS NULL OR v.Estado = @estado) " +
-                    "ORDER BY v.FechaSolicitud DESC;";
-
-                await using var cmd = new SqlCommand(sql, con);
-                cmd.Parameters.AddWithValue("@desde", desde.Date);
-                cmd.Parameters.AddWithValue("@hastaEx", hasta.Date.AddDays(1));
-
-                var est = NormalizeEstadoFiltro(estadoFiltro);
-                if (est is null) cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = DBNull.Value;
-                else cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = CharToBinary1(est.Value);
-
-                await using var rd = await cmd.ExecuteReaderAsync();
-                while (await rd.ReadAsync())
-                {
-                    list.Add(MapVacacionRow(rd));
-                }
-
-                return (true, null, list);
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.Message, list);
-            }
-        }
-
-        /// <summary>
-        /// Crea solicitud de vacaciones:
-        /// - Rechaza si fechaFin < fechaInicio.
-        /// - Rechaza si cae en feriado (si existe tabla de feriados).
-        /// - Rechaza si no hay días disponibles.
-        /// - Calcula y guarda CantidadDias como días hábiles (L-V).
-        /// </summary>
-        public async Task<(bool ok, string? error)> CrearSolicitudAsync(
-            string username,
-            DateTime fechaInicio,
-            DateTime fechaFin)
-        {
-            try
-            {
-                fechaInicio = fechaInicio.Date;
-                fechaFin = fechaFin.Date;
-
-                if (fechaFin < fechaInicio)
-                    return (false, "La fecha fin no puede ser menor a la fecha inicio.");
-
-                var cantidadHabiles = ContarDiasHabiles(fechaInicio, fechaFin);
-                if (cantidadHabiles <= 0)
-                    return (false, "Las fechas seleccionadas no contienen días hábiles (Lunes a Viernes).");
-
-                await using var con = new SqlConnection(_cs);
-                await con.OpenAsync();
-
-                var (uOk, colabId, cedulaUsuario, uErr) = await TryGetColaboradorAsync(con, username);
-                if (!uOk) return (false, uErr ?? "No se pudo obtener el colaborador.");
-
-                // Validación de feriados (si hay tabla disponible)
-                var tieneFeriado = await RangoIncluyeFeriadoAsync(con, fechaInicio, fechaFin);
-                if (tieneFeriado)
-                    return (false, "No se pueden solicitar vacaciones en días feriados.");
-
-                // Validación de saldo (se descuentan días hábiles)
-                var ingreso = await GetFechaIngresoAsync(con, colabId, cedulaUsuario);
-                var acumulados = CalcularDiasAcumulados(ingreso, fechaInicio);
-
-                // Se consideran TODAS las vacaciones aprobadas para reservar el saldo.
-                var usados = await GetDiasUsadosAprobadosAsync(con, colabId, cedulaUsuario);
-                var saldo = Math.Max(0, acumulados - usados);
-
-                if (saldo < cantidadHabiles)
-                    return (false, $"El colaborador no tiene días disponibles. Saldo: {saldo}, solicitados: {cantidadHabiles}.");
-
-                // PK actual de la tabla: PK_vacaciones_fechaInicio (solo fechaInicio)
-                // Si alguien ya tiene esa misma fechaInicio, el INSERT fallará.
-                // Se valida antes para mostrar un mensaje claro.
-                if (await ExisteSolicitudConFechaInicioAsync(con, fechaInicio))
-                    return (false, $"Ya existe una solicitud de vacaciones con la fecha de inicio {fechaInicio:dd/MM/yyyy}.");
-
-                // Insert
-                string ins =
-                    "INSERT INTO rrhh.vacaciones " +
-                    "(fechaInicio, FechaFin, CantidadDias, Estado, FechaSolicitud, FechaResolucion, Colaborador_idColaborador, Colaborador_Persona_Cedula) " +
-                    "VALUES (@ini, @fin, @cant, @estado, @sol, @res, @colabId, @cedula);";
-
-                await using var cmd = new SqlCommand(ins, con);
                 cmd.Parameters.AddWithValue("@ini", fechaInicio);
                 cmd.Parameters.AddWithValue("@fin", fechaFin);
-                cmd.Parameters.AddWithValue("@cant", cantidadHabiles);
-                cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = CharToBinary1('P'); // Pendiente
+                cmd.Parameters.AddWithValue("@cant", cantidad);
+
+                // Se guarda como 'P' por compatibilidad.
+                cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = EstadoP_Char;
+
                 cmd.Parameters.AddWithValue("@sol", DateTime.Now);
-                // datetime2 NOT NULL: se guarda un valor (pendiente)
-                cmd.Parameters.AddWithValue("@res", DateTime.Now);
+                cmd.Parameters.Add("@res", SqlDbType.DateTime2).Value = DBNull.Value;
+
                 cmd.Parameters.AddWithValue("@colabId", colabId);
-                cmd.Parameters.AddWithValue("@cedula", cedulaUsuario);
+                cmd.Parameters.AddWithValue("@cedula", cedula);
 
                 await cmd.ExecuteNonQueryAsync();
+            }
 
-                await TryInsertNotificacionAsync(con, colabId, cedulaUsuario, "Solicitud de vacaciones enviada.");
+            await TryInsertNotificacionAsync(con, colabId, cedula,
+                $"Solicitud de vacaciones enviada: {fechaInicio:dd/MM/yyyy} a {fechaFin:dd/MM/yyyy} ({cantidad} días hábiles).");
+
+            return (true, null);
+        }
+
+        public async Task<(bool Ok, string? Error, List<VacacionRowDto> List)> GetMisVacacionesAsync(
+            string username,
+            DateTime desde,
+            DateTime hasta,
+            string? estadoFiltro)
+        {
+            try
+            {
+                desde = desde.Date;
+                hasta = hasta.Date;
+
+                if (string.IsNullOrWhiteSpace(username))
+                    return (false, "Debe iniciar sesión.", new List<VacacionRowDto>());
+
+                if (hasta < desde)
+                    return (false, "La fecha 'Hasta' no puede ser menor a la fecha 'Desde'.", new List<VacacionRowDto>());
+
+                await using var con = new SqlConnection(_connectionString);
+                await con.OpenAsync();
+
+                var (ok, colabId, cedula, error) = await TryGetColaboradorAsync(con, username);
+                if (!ok)
+                    return (false, error, new List<VacacionRowDto>());
+
+                var filtro = NormalizeEstadoFiltro(estadoFiltro);
+
+                var whereEstado = string.Empty;
+                if (filtro.HasValue)
+                {
+                    whereEstado = filtro.Value switch
+                    {
+                        'A' => " AND (v.Estado = @estadoA OR v.Estado = 0x01)",
+                        'P' => " AND (v.Estado = @estadoP OR v.Estado = 0x00)",
+                        'R' => " AND (v.Estado = @estadoR OR v.Estado = 0x02)",
+                        _ => string.Empty
+                    };
+                }
+
+                string sql =
+                    "SELECT " +
+                    "  v.FechaSolicitud, v.fechaInicio, v.FechaFin, v.CantidadDias, v.Estado, " +
+                    "  COALESCE(v.FechaResolucion, '19000101') AS FechaResolucion, " +
+                    "  v.Colaborador_idColaborador, v.Colaborador_Persona_Cedula, " +
+                    "  '' AS NombreCompleto " +
+                    "FROM rrhh.vacaciones v " +
+                    "WHERE v.Colaborador_idColaborador = @id AND v.Colaborador_Persona_Cedula = @cedula " +
+                    "  AND v.fechaInicio >= @desde AND v.fechaInicio <= @hasta " +
+                    whereEstado +
+                    "ORDER BY v.FechaSolicitud DESC;";
+
+                var list = new List<VacacionRowDto>();
+                await using var cmd = new SqlCommand(sql, con);
+                cmd.Parameters.AddWithValue("@id", colabId);
+                cmd.Parameters.AddWithValue("@cedula", cedula);
+                cmd.Parameters.AddWithValue("@desde", desde);
+                cmd.Parameters.AddWithValue("@hasta", hasta);
+                cmd.Parameters.Add("@estadoP", SqlDbType.Binary, 1).Value = EstadoP_Char;
+                cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoA_Char;
+                cmd.Parameters.Add("@estadoR", SqlDbType.Binary, 1).Value = EstadoR_Char;
+
+                await using var rd = await cmd.ExecuteReaderAsync();
+                while (await rd.ReadAsync())
+                    list.Add(MapVacacionRow(rd));
+
+                return (true, null, list);
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message, new List<VacacionRowDto>());
+            }
+        }
+
+        public async Task<(bool Ok, string? Error, List<VacacionRowDto> List)> GetVacacionesAdminAsync(
+            DateTime desde,
+            DateTime hasta,
+            string? estadoFiltro)
+        {
+            try
+            {
+                desde = desde.Date;
+                hasta = hasta.Date;
+
+                if (hasta < desde)
+                    return (false, "La fecha 'Hasta' no puede ser menor a la fecha 'Desde'.", new List<VacacionRowDto>());
+
+                await using var con = new SqlConnection(_connectionString);
+                await con.OpenAsync();
+
+                var filtro = NormalizeEstadoFiltro(estadoFiltro);
+
+                var whereEstado = string.Empty;
+                if (filtro.HasValue)
+                {
+                    whereEstado = filtro.Value switch
+                    {
+                        'A' => " AND (v.Estado = @estadoA OR v.Estado = 0x01)",
+                        'P' => " AND (v.Estado = @estadoP OR v.Estado = 0x00)",
+                        'R' => " AND (v.Estado = @estadoR OR v.Estado = 0x02)",
+                        _ => string.Empty
+                    };
+                }
+
+                string sql =
+                    "SELECT " +
+                    "  v.FechaSolicitud, v.fechaInicio, v.FechaFin, v.CantidadDias, v.Estado, " +
+                    "  COALESCE(v.FechaResolucion, '19000101') AS FechaResolucion, " +
+                    "  v.Colaborador_idColaborador, v.Colaborador_Persona_Cedula, " +
+                    "  (p.Nombre + ' ' + p.Apellido1 + ' ' + p.Apellido2) AS NombreCompleto " +
+                    "FROM rrhh.vacaciones v " +
+                    "LEFT JOIN rrhh.colaborador c ON c.idColaborador = v.Colaborador_idColaborador AND c.Persona_Cedula1 = v.Colaborador_Persona_Cedula " +
+                    "LEFT JOIN rrhh.persona p ON p.Cedula = c.Persona_Cedula1 " +
+                    "WHERE v.fechaInicio >= @desde AND v.fechaInicio <= @hasta " +
+                    whereEstado +
+                    "ORDER BY v.FechaSolicitud DESC;";
+
+                var list = new List<VacacionRowDto>();
+                await using var cmd = new SqlCommand(sql, con);
+                cmd.Parameters.AddWithValue("@desde", desde);
+                cmd.Parameters.AddWithValue("@hasta", hasta);
+                cmd.Parameters.Add("@estadoP", SqlDbType.Binary, 1).Value = EstadoP_Char;
+                cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoA_Char;
+                cmd.Parameters.Add("@estadoR", SqlDbType.Binary, 1).Value = EstadoR_Char;
+
+                await using var rd = await cmd.ExecuteReaderAsync();
+                while (await rd.ReadAsync())
+                    list.Add(MapVacacionRow(rd));
+
+                return (true, null, list);
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message, new List<VacacionRowDto>());
+            }
+        }
+
+        public async Task<(bool ok, string? error)> AprobarAsync(VacacionKeyDto key)
+        {
+            await using var con = new SqlConnection(_connectionString);
+            await con.OpenAsync();
+
+            // Serializa la aprobación para evitar que se aprueben múltiples solicitudes y el saldo quede negativo.
+            await using var tx = con.BeginTransaction(IsolationLevel.Serializable);
+
+            try
+            {
+                var solicitud = await GetSolicitudMasRecienteAsync(con, tx, key);
+                if (solicitud is null)
+                    return (false, "No se encontró la solicitud a aprobar.");
+
+                var (fechaFin, cantidad, estadoActual) = await GetDetalleSolicitudAsync(con, tx, key, solicitud.Value);
+
+                if (!EsPendiente(estadoActual))
+                    return (false, "Solo se pueden aprobar solicitudes en estado Pendiente.");
+
+                // Bloquea si se traslapa con OTRA solicitud aprobada (seguridad extra)
+                if (await ExisteTraslapeAprobadoAsync(con, tx, key, solicitud.Value, key.FechaInicio.Date, fechaFin))
+                    return (false, "No se puede aprobar: la solicitud se traslapa con otras vacaciones aprobadas.");
+
+                // Revalida saldo en la fecha de inicio (por si hubo aprobaciones previas)
+                var saldoEnInicio = await GetSaldoAsync(con, tx, key.ColaboradorId, key.Cedula, key.FechaInicio.Date);
+
+                if (saldoEnInicio < cantidad)
+                    return (false, "No hay saldo suficiente para aprobar esta solicitud.");
+
+                string upd =
+                    "UPDATE rrhh.vacaciones " +
+                    "SET Estado = @a, FechaResolucion = @res " +
+                    "WHERE Colaborador_idColaborador = @id AND Colaborador_Persona_Cedula = @cedula " +
+                    "AND fechaInicio = @ini AND FechaSolicitud = @sol;";
+
+                await using (var cmd = new SqlCommand(upd, con, tx))
+                {
+                    cmd.Parameters.Add("@a", SqlDbType.Binary, 1).Value = EstadoA_Char;
+                    cmd.Parameters.AddWithValue("@res", DateTime.Now);
+                    cmd.Parameters.AddWithValue("@id", key.ColaboradorId);
+                    cmd.Parameters.AddWithValue("@cedula", key.Cedula);
+                    cmd.Parameters.AddWithValue("@ini", key.FechaInicio.Date);
+                    cmd.Parameters.AddWithValue("@sol", solicitud.Value);
+
+                    var rows = await cmd.ExecuteNonQueryAsync();
+                    if (rows <= 0)
+                        return (false, "No se pudo aprobar la solicitud (no se encontró el registro exacto).");
+                }
+
+                // Notificación (fuera de lo crítico)
+                await TryInsertNotificacionAsync(con, key.ColaboradorId, key.Cedula,
+                    $"Solicitud de vacaciones APROBADA: {key.FechaInicio:dd/MM/yyyy} a {fechaFin:dd/MM/yyyy} ({cantidad} días).");
+
+                tx.Commit();
                 return (true, null);
             }
             catch (Exception ex)
             {
+                try { tx.Rollback(); } catch { /* ignore */ }
                 return (false, ex.Message);
             }
         }
 
-        public Task<(bool ok, string? error)> AprobarAsync(VacacionKeyDto key) => CambiarEstadoAsync(key, 'A');
-        public Task<(bool ok, string? error)> RechazarAsync(VacacionKeyDto key) => CambiarEstadoAsync(key, 'R');
-
-        // ============================
-        // LÓGICA INTERNA
-        // ============================
-
-        private async Task<(bool ok, string? error)> CambiarEstadoAsync(VacacionKeyDto key, char nuevoEstado)
+        public async Task<(bool ok, string? error)> RechazarAsync(VacacionKeyDto key)
         {
+            await using var con = new SqlConnection(_connectionString);
+            await con.OpenAsync();
+
+            await using var tx = con.BeginTransaction(IsolationLevel.Serializable);
+
             try
             {
-                await using var con = new SqlConnection(_cs);
-                await con.OpenAsync();
+                var solicitud = await GetSolicitudMasRecienteAsync(con, tx, key);
+                if (solicitud is null)
+                    return (false, "No se encontró la solicitud a rechazar.");
 
-                // Si se aprueba, se recalcula CantidadDias como días hábiles para evitar datos viejos mal contados.
-                int? cantidadHabiles = null;
-                if (nuevoEstado == 'A')
+                string upd =
+                    "UPDATE rrhh.vacaciones " +
+                    "SET Estado = @r, FechaResolucion = @res " +
+                    "WHERE Colaborador_idColaborador = @id AND Colaborador_Persona_Cedula = @cedula " +
+                    "AND fechaInicio = @ini AND FechaSolicitud = @sol;";
+
+                await using (var cmd = new SqlCommand(upd, con, tx))
                 {
-                    const string q =
-                        "SELECT TOP 1 fechaInicio, FechaFin " +
-                        "FROM rrhh.vacaciones " +
-                        "WHERE fechaInicio = @ini AND Colaborador_idColaborador = @colabId AND Colaborador_Persona_Cedula = @cedula;";
+                    cmd.Parameters.Add("@r", SqlDbType.Binary, 1).Value = EstadoR_Char;
+                    cmd.Parameters.AddWithValue("@res", DateTime.Now);
+                    cmd.Parameters.AddWithValue("@id", key.ColaboradorId);
+                    cmd.Parameters.AddWithValue("@cedula", key.Cedula);
+                    cmd.Parameters.AddWithValue("@ini", key.FechaInicio.Date);
+                    cmd.Parameters.AddWithValue("@sol", solicitud.Value);
 
-                    await using var qc = new SqlCommand(q, con);
-                    qc.Parameters.AddWithValue("@ini", key.FechaInicio.Date);
-                    qc.Parameters.AddWithValue("@colabId", key.ColaboradorId);
-                    qc.Parameters.AddWithValue("@cedula", key.Cedula);
-
-                    await using var rd = await qc.ExecuteReaderAsync();
-                    if (await rd.ReadAsync())
-                    {
-                        var ini = rd.GetDateTime(0).Date;
-                        var fin = rd.GetDateTime(1).Date;
-                        cantidadHabiles = Math.Max(0, ContarDiasHabiles(ini, fin));
-                    }
+                    var rows = await cmd.ExecuteNonQueryAsync();
+                    if (rows <= 0)
+                        return (false, "No se pudo rechazar la solicitud (no se encontró el registro exacto).");
                 }
 
-                string up =
-                    "UPDATE rrhh.vacaciones SET Estado = @estado, FechaResolucion = @res" +
-                    (cantidadHabiles.HasValue ? ", CantidadDias = @cant" : "") +
-                    " WHERE fechaInicio = @ini AND Colaborador_idColaborador = @colabId AND Colaborador_Persona_Cedula = @cedula;";
-
-                await using var cmd = new SqlCommand(up, con);
-                cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = CharToBinary1(nuevoEstado);
-                cmd.Parameters.AddWithValue("@res", DateTime.Now);
-                if (cantidadHabiles.HasValue) cmd.Parameters.AddWithValue("@cant", cantidadHabiles.Value);
-
-                cmd.Parameters.AddWithValue("@ini", key.FechaInicio.Date);
-                cmd.Parameters.AddWithValue("@colabId", key.ColaboradorId);
-                cmd.Parameters.AddWithValue("@cedula", key.Cedula);
-
-                var rows = await cmd.ExecuteNonQueryAsync();
-                if (rows <= 0) return (false, "No se encontró la solicitud para actualizar.");
-
                 await TryInsertNotificacionAsync(con, key.ColaboradorId, key.Cedula,
-                    nuevoEstado == 'A' ? "Vacaciones aprobadas." : "Vacaciones rechazadas.");
+                    $"Solicitud de vacaciones RECHAZADA: {key.FechaInicio:dd/MM/yyyy}.");
 
+                tx.Commit();
                 return (true, null);
             }
             catch (Exception ex)
             {
+                try { tx.Rollback(); } catch { /* ignore */ }
                 return (false, ex.Message);
             }
+        }
+
+        // ============================
+        // Cálculo de saldo
+        // ============================
+
+        private async Task<int> GetSaldoAsync(SqlConnection con, int colabId, long cedula, DateTime fechaCorte)
+        {
+            var ingreso = await GetFechaIngresoAsync(con, colabId, cedula);
+            var acumulados = CalcularDiasAcumulados(ingreso, fechaCorte);
+            var usados = await GetDiasUsadosAprobadosAsync(con, colabId, cedula, fechaCorte);
+
+            return Math.Max(0, acumulados - usados);
+        }
+
+        private async Task<int> GetSaldoAsync(SqlConnection con, SqlTransaction tx, int colabId, long cedula, DateTime fechaCorte)
+        {
+            var ingreso = await GetFechaIngresoAsync(con, tx, colabId, cedula);
+            var acumulados = CalcularDiasAcumulados(ingreso, fechaCorte);
+            var usados = await GetDiasUsadosAprobadosAsync(con, tx, colabId, cedula, fechaCorte);
+
+            return Math.Max(0, acumulados - usados);
         }
 
         private async Task<DateTime> GetFechaIngresoAsync(SqlConnection con, int colabId, long cedula)
@@ -311,12 +421,28 @@ namespace RRHHGM.Components.Vacaciones
             return Convert.ToDateTime(obj).Date;
         }
 
+        private async Task<DateTime> GetFechaIngresoAsync(SqlConnection con, SqlTransaction tx, int colabId, long cedula)
+        {
+            string sql =
+                "SELECT TOP 1 FechaIngreso FROM rrhh.colaborador " +
+                "WHERE idColaborador = @id AND Persona_Cedula1 = @cedula;";
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@id", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+
+            var obj = await cmd.ExecuteScalarAsync();
+            if (obj is null || obj is DBNull)
+                return DateTime.Today;
+
+            return Convert.ToDateTime(obj).Date;
+        }
+
         private static int CalcularDiasAcumulados(DateTime fechaIngreso, DateTime fechaCorte)
         {
-            // Regla simple para el TFG:
-            // - Se acumula 1.25 días por mes trabajado (≈ 15 días por año).
+            // Regla simple para el proyecto:
+            // - Se acumula 1.25 días por mes trabajado (≈ 15 días/año).
             // - Se redondea hacia abajo.
-            // - Si es recién ingresado (<1 mes), acumula 0.
             var months = (fechaCorte.Year - fechaIngreso.Year) * 12 + (fechaCorte.Month - fechaIngreso.Month);
             if (fechaCorte.Day < fechaIngreso.Day) months--;
 
@@ -325,48 +451,208 @@ namespace RRHHGM.Components.Vacaciones
             return (int)Math.Floor(acumulado);
         }
 
-        private async Task<int> GetDiasUsadosAprobadosAsync(SqlConnection con, int colabId, long cedula)
+        private static int ContarDiasHabiles(DateTime inicio, DateTime fin)
         {
-            // Se recalcula en C# usando (fechaInicio..FechaFin) para no contar sábados/domingos
-            // aunque CantidadDias en BD tenga valores antiguos.
+            inicio = inicio.Date;
+            fin = fin.Date;
 
-            var rangos = new List<(DateTime ini, DateTime fin)>();
+            var count = 0;
+            for (var d = inicio; d <= fin; d = d.AddDays(1))
+            {
+                if (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday)
+                    continue;
 
-            const string sql =
-                "SELECT fechaInicio, FechaFin " +
+                count++;
+            }
+            return count;
+        }
+
+        private async Task<int> GetDiasUsadosAprobadosAsync(SqlConnection con, int colabId, long cedula, DateTime hastaFecha)
+        {
+            // Aprobado puede estar como 'A' o 0x01
+            string sql =
+                "SELECT COALESCE(SUM(CantidadDias),0) " +
                 "FROM rrhh.vacaciones " +
                 "WHERE Colaborador_idColaborador = @id AND Colaborador_Persona_Cedula = @cedula " +
+                "AND fechaInicio <= @hasta " +
                 "AND (Estado = @estadoA OR Estado = 0x01);";
 
-            await using (var cmd = new SqlCommand(sql, con))
-            {
-                cmd.Parameters.AddWithValue("@id", colabId);
-                cmd.Parameters.AddWithValue("@cedula", cedula);
-                cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = CharToBinary1('A');
-
-                await using var rd = await cmd.ExecuteReaderAsync();
-                while (await rd.ReadAsync())
-                {
-                    var ini = rd.GetDateTime(0).Date;
-                    var fin = rd.GetDateTime(1).Date;
-                    rangos.Add((ini, fin));
-                }
-            }
-
-            var total = 0;
-            foreach (var (ini, fin) in rangos)
-                total += ContarDiasHabiles(ini, fin);
-
-            return total;
-        }
-
-        private async Task<bool> ExisteSolicitudConFechaInicioAsync(SqlConnection con, DateTime fechaInicio)
-        {
-            const string sql = "SELECT TOP 1 1 FROM rrhh.vacaciones WHERE fechaInicio = @ini;";
             await using var cmd = new SqlCommand(sql, con);
-            cmd.Parameters.AddWithValue("@ini", fechaInicio.Date);
-            return await cmd.ExecuteScalarAsync() is not null;
+            cmd.Parameters.AddWithValue("@id", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@hasta", hastaFecha.Date);
+            cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoA_Char;
+
+            var obj = await cmd.ExecuteScalarAsync();
+            return Convert.ToInt32(obj);
         }
+
+        private async Task<int> GetDiasUsadosAprobadosAsync(SqlConnection con, SqlTransaction tx, int colabId, long cedula, DateTime hastaFecha)
+        {
+            string sql =
+                "SELECT COALESCE(SUM(CantidadDias),0) " +
+                "FROM rrhh.vacaciones " +
+                "WHERE Colaborador_idColaborador = @id AND Colaborador_Persona_Cedula = @cedula " +
+                "AND fechaInicio <= @hasta " +
+                "AND (Estado = @estadoA OR Estado = 0x01);";
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@id", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@hasta", hastaFecha.Date);
+            cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoA_Char;
+
+            var obj = await cmd.ExecuteScalarAsync();
+            return Convert.ToInt32(obj);
+        }
+
+        private async Task<int> GetDiasComprometidosAsync(SqlConnection con, int colabId, long cedula, DateTime hastaFecha)
+        {
+            // Comprometidos = Pendiente + Aprobado (hasta la fecha)
+            string sql =
+                "SELECT COALESCE(SUM(CantidadDias),0) " +
+                "FROM rrhh.vacaciones " +
+                "WHERE Colaborador_idColaborador = @id AND Colaborador_Persona_Cedula = @cedula " +
+                "AND fechaInicio <= @hasta " +
+                "AND ( (Estado = @estadoP OR Estado = 0x00) OR (Estado = @estadoA OR Estado = 0x01) );";
+
+            await using var cmd = new SqlCommand(sql, con);
+            cmd.Parameters.AddWithValue("@id", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@hasta", hastaFecha.Date);
+            cmd.Parameters.Add("@estadoP", SqlDbType.Binary, 1).Value = EstadoP_Char;
+            cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoA_Char;
+
+            var obj = await cmd.ExecuteScalarAsync();
+            return Convert.ToInt32(obj);
+        }
+
+
+        private async Task<int> GetDiasPendientesAsync(SqlConnection con, int colabId, long cedula, DateTime hastaFecha)
+        {
+            string sql =
+                "SELECT COALESCE(SUM(CantidadDias),0) " +
+                "FROM rrhh.vacaciones " +
+                "WHERE Colaborador_idColaborador =  AND Colaborador_Persona_Cedula =  " +
+                "AND fechaInicio <=  " +
+                "AND (Estado =  OR Estado = 0x00);";
+
+            await using var cmd = new SqlCommand(sql, con);
+            cmd.Parameters.AddWithValue("", colabId);
+            cmd.Parameters.AddWithValue("", cedula);
+            cmd.Parameters.AddWithValue("", hastaFecha.Date);
+            cmd.Parameters.Add("", SqlDbType.Binary, 1).Value = EstadoP_Char;
+
+            var obj = await cmd.ExecuteScalarAsync();
+            return Convert.ToInt32(obj);
+        }
+
+        // ============================
+        // Validaciones de traslape
+        // ============================
+
+        private async Task<bool> ExisteTraslapeActivoAsync(SqlConnection con, int colabId, long cedula, DateTime ini, DateTime fin)
+        {
+            // Traslape: (exist.ini <= fin) AND (exist.fin >= ini)
+            // Activo: NO rechazado
+            string sql =
+                "SELECT TOP 1 1 " +
+                "FROM rrhh.vacaciones v " +
+                "WHERE v.Colaborador_idColaborador = @id AND v.Colaborador_Persona_Cedula = @cedula " +
+                "AND v.fechaInicio <= @fin AND v.FechaFin >= @ini " +
+                "AND NOT (v.Estado = @estadoR OR v.Estado = 0x02);";
+
+            await using var cmd = new SqlCommand(sql, con);
+            cmd.Parameters.AddWithValue("@id", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@ini", ini.Date);
+            cmd.Parameters.AddWithValue("@fin", fin.Date);
+            cmd.Parameters.Add("@estadoR", SqlDbType.Binary, 1).Value = EstadoR_Char;
+
+            var obj = await cmd.ExecuteScalarAsync();
+            return obj is not null && obj is not DBNull;
+        }
+
+        private async Task<bool> ExisteTraslapeAprobadoAsync(SqlConnection con, SqlTransaction tx, VacacionKeyDto key, DateTime solicitudActual, DateTime ini, DateTime fin)
+        {
+            // Traslape con otras APROBADAS, excluyendo la solicitud actual (ini + FechaSolicitud)
+            string sql =
+                "SELECT TOP 1 1 " +
+                "FROM rrhh.vacaciones v " +
+                "WHERE v.Colaborador_idColaborador = @id AND v.Colaborador_Persona_Cedula = @cedula " +
+                "AND v.fechaInicio <= @fin AND v.FechaFin >= @ini " +
+                "AND (v.Estado = @estadoA OR v.Estado = 0x01) " +
+                "AND NOT (v.fechaInicio = @iniExacta AND v.FechaSolicitud = @sol);";
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@id", key.ColaboradorId);
+            cmd.Parameters.AddWithValue("@cedula", key.Cedula);
+            cmd.Parameters.AddWithValue("@ini", ini.Date);
+            cmd.Parameters.AddWithValue("@fin", fin.Date);
+            cmd.Parameters.AddWithValue("@iniExacta", key.FechaInicio.Date);
+            cmd.Parameters.AddWithValue("@sol", solicitudActual);
+            cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoA_Char;
+
+            var obj = await cmd.ExecuteScalarAsync();
+            return obj is not null && obj is not DBNull;
+        }
+
+        private static bool EsPendiente(byte[]? estado)
+        {
+            if (estado is null || estado.Length == 0) return false;
+            var b = estado[0];
+            return b == 0x00 || b == (byte)'P';
+        }
+
+        // ============================
+        // Helpers para aprobación/rechazo
+        // ============================
+
+        private static async Task<DateTime?> GetSolicitudMasRecienteAsync(SqlConnection con, SqlTransaction tx, VacacionKeyDto key)
+        {
+            string sql =
+                "SELECT MAX(FechaSolicitud) " +
+                "FROM rrhh.vacaciones " +
+                "WHERE Colaborador_idColaborador = @id AND Colaborador_Persona_Cedula = @cedula AND fechaInicio = @ini;";
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@id", key.ColaboradorId);
+            cmd.Parameters.AddWithValue("@cedula", key.Cedula);
+            cmd.Parameters.AddWithValue("@ini", key.FechaInicio.Date);
+
+            var obj = await cmd.ExecuteScalarAsync();
+            if (obj is null || obj is DBNull) return null;
+            return Convert.ToDateTime(obj);
+        }
+
+        private static async Task<(DateTime fechaFin, int cantidad, byte[] estado)> GetDetalleSolicitudAsync(SqlConnection con, SqlTransaction tx, VacacionKeyDto key, DateTime solicitud)
+        {
+            string sql =
+                "SELECT TOP 1 FechaFin, CantidadDias, Estado " +
+                "FROM rrhh.vacaciones " +
+                "WHERE Colaborador_idColaborador = @id AND Colaborador_Persona_Cedula = @cedula " +
+                "AND fechaInicio = @ini AND FechaSolicitud = @sol;";
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@id", key.ColaboradorId);
+            cmd.Parameters.AddWithValue("@cedula", key.Cedula);
+            cmd.Parameters.AddWithValue("@ini", key.FechaInicio.Date);
+            cmd.Parameters.AddWithValue("@sol", solicitud);
+
+            await using var rd = await cmd.ExecuteReaderAsync();
+            if (!await rd.ReadAsync())
+                throw new InvalidOperationException("No se encontró el detalle de la solicitud.");
+
+            var fin = rd.GetDateTime(0).Date;
+            var cant = rd.GetInt32(1);
+            var estado = rd.IsDBNull(2) ? Array.Empty<byte>() : (byte[])rd.GetValue(2);
+
+            return (fin, cant, estado);
+        }
+
+        // ============================
+        // Feriados
+        // ============================
 
         private async Task<bool> RangoIncluyeFeriadoAsync(SqlConnection con, DateTime ini, DateTime fin)
         {
@@ -413,7 +699,7 @@ namespace RRHHGM.Components.Vacaciones
             foreach (var c in candidates)
             {
                 string findCol =
-                    "SELECT TOP 1 COLUMN_NAME, DATA_TYPE " +
+                    "SELECT TOP 1 COLUMN_NAME " +
                     "FROM INFORMATION_SCHEMA.COLUMNS " +
                     "WHERE TABLE_SCHEMA=@s AND TABLE_NAME=@t " +
                     "AND DATA_TYPE IN ('date','datetime','datetime2','smalldatetime') " +
@@ -423,10 +709,9 @@ namespace RRHHGM.Components.Vacaciones
                 cmd2.Parameters.AddWithValue("@s", c.schema);
                 cmd2.Parameters.AddWithValue("@t", c.table);
 
-                await using var rd2 = await cmd2.ExecuteReaderAsync();
-                if (await rd2.ReadAsync())
+                var col = await cmd2.ExecuteScalarAsync() as string;
+                if (!string.IsNullOrWhiteSpace(col))
                 {
-                    var col = rd2.GetString(0);
                     _feriados = (c.schema, c.table, col);
                     return _feriados;
                 }
@@ -467,33 +752,12 @@ namespace RRHHGM.Components.Vacaciones
             _ => "Desconocido"
         };
 
-        private static int ContarDiasHabiles(DateTime ini, DateTime fin)
-        {
-            ini = ini.Date;
-            fin = fin.Date;
-
-            if (fin < ini) return 0;
-
-            var count = 0;
-            for (var d = ini; d <= fin; d = d.AddDays(1))
-            {
-                if (d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
-                    continue;
-
-                count++;
-            }
-
-            return count;
-        }
-
         private static VacacionRowDto MapVacacionRow(SqlDataReader rd)
         {
             var fechaSolicitud = Convert.ToDateTime(rd.GetValue(0));
-            var ini = rd.GetDateTime(1).Date;
-            var fin = rd.GetDateTime(2).Date;
-
-            // Se recalcula para que la UI muestre días hábiles aunque la BD tenga un CantidadDias viejo.
-            var cantHabiles = ContarDiasHabiles(ini, fin);
+            var ini = rd.GetDateTime(1);
+            var fin = rd.GetDateTime(2);
+            var cant = rd.GetInt32(3);
 
             var estadoChar = Binary1ToChar(rd.IsDBNull(4) ? null : (byte[])rd.GetValue(4));
             if (estadoChar == '\0' && !rd.IsDBNull(4))
@@ -507,7 +771,7 @@ namespace RRHHGM.Components.Vacaciones
             var cedula = Convert.ToInt64(rd.GetValue(7));
             var nombre = rd.IsDBNull(8) ? string.Empty : rd.GetString(8);
 
-            var key = new VacacionKeyDto(ini, colabId, cedula);
+            var key = new VacacionKeyDto(ini.Date, colabId, cedula);
 
             return new VacacionRowDto
             {
@@ -515,7 +779,7 @@ namespace RRHHGM.Components.Vacaciones
                 FechaSolicitud = fechaSolicitud,
                 FechaInicio = ini,
                 FechaFin = fin,
-                CantidadDias = cantHabiles,
+                CantidadDias = cant,
                 EstadoCode = estadoChar,
                 EstadoDesc = EstadoToText(estadoChar),
                 FechaResolucion = fechaResol,
@@ -527,7 +791,7 @@ namespace RRHHGM.Components.Vacaciones
         {
             try
             {
-                string sql =
+                const string sql =
                     "INSERT INTO rrhh.notificaciones " +
                     "(FechaNotificacion, DatoNotificacion, Leida, Colaborador_idColaborador, Colaborador_Persona_Cedula1) " +
                     "VALUES (@f, @d, @l, @id, @c);";
@@ -549,7 +813,7 @@ namespace RRHHGM.Components.Vacaciones
 
         private static async Task<(bool ok, int colabId, long cedula, string? error)> TryGetColaboradorAsync(SqlConnection con, string username)
         {
-            string sql =
+            const string sql =
                 "SELECT u.Colaborador_idColaborador1, u.Colaborador_Persona_Cedula1 " +
                 "FROM rrhh.usuario u WHERE u.NombreUsuario = @u;";
 

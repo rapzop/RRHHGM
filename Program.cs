@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using RRHHGM.Components;
 using RRHHGM.Components.Asistencia;
 using RRHHGM.Components.Auth;
@@ -14,7 +15,8 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 builder.Services.AddDbContext<RRHHContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("RRHH")));
+    options.UseSqlServer(builder.Configuration.GetConnectionString("RRHH")),
+    ServiceLifetime.Transient);
 
 builder.Services.AddAuthorizationCore();
 builder.Services.AddCascadingAuthenticationState();
@@ -28,6 +30,8 @@ builder.Services.AddScoped<RRHHGM.Components.Nomina.NominaService>();
 builder.Services.AddScoped<RRHHGM.Components.Permisos.PermisoService>();
 //Vacaciones
 builder.Services.AddScoped<RRHHGM.Components.Vacaciones.VacacionesService>();
+//Incapacidades
+builder.Services.AddScoped<RRHHGM.Components.Incapacidades.IncapacidadesService>();
 //
 
 builder.Services.AddEndpointsApiExplorer();
