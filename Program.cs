@@ -4,8 +4,10 @@ using Microsoft.Extensions.DependencyInjection;
 using RRHHGM.Components;
 using RRHHGM.Components.Asistencia;
 using RRHHGM.Components.Auth;
+using RRHHGM.Components.HorasExtras;
 using RRHHGM.Components.Vacaciones;
 using RRHHGM.Data;
+
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -32,8 +34,9 @@ builder.Services.AddScoped<RRHHGM.Components.Permisos.PermisoService>();
 builder.Services.AddScoped<RRHHGM.Components.Vacaciones.VacacionesService>();
 //Incapacidades
 builder.Services.AddScoped<RRHHGM.Components.Incapacidades.IncapacidadesService>();
+//Horas Extras
+builder.Services.AddScoped<HorasExtrasService>();
 //
-
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 

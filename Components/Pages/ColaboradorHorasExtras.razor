@@ -1,6 +1,176 @@
-﻿@page "/colaborador/horas-extras"
+﻿@page "/colaborador/horesextras"
 @rendermode InteractiveServer
-@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Colaborador")]
 
-<h3>Horas Extras</h3>
-<p>Módulo en construcción.</p>
+@using System.Globalization
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Authorization
+@using RRHHGM.Components.HorasExtras
+
+@inject HorasExtrasService HorasSvc
+@inject AuthenticationStateProvider AuthState
+
+<div class="rrhh-title">
+    <h1>Horas extra (Colaborador)</h1>
+    <p>Solicite sus horas extra. Se valida contra la marca (Asistencia) y el horario.</p>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_msg))
+{
+    <div class="alert @(_ok ? "alert-success" : "alert-danger")">@_msg</div>
+}
+
+<div class="rrhh-card">
+    <h3>Crear solicitud</h3>
+    <div class="rrhh-grid">
+        <div class="rrhh-field">
+            <label>Fecha (día trabajado)</label>
+            <InputDate class="form-control" @bind-Value="_fecha" />
+        </div>
+        <div class="rrhh-field">
+            <label>Horas solicitadas</label>
+            <InputNumber class="form-control" @bind-Value="_horas" />
+        </div>
+        <div class="rrhh-field rrhh-actions">
+            <button class="btn-rrhh btn-primary" @onclick="EnviarAsync" disabled="@_loading">@(_loading ? "Enviando..." : "Enviar")</button>
+        </div>
+    </div>
+    <small class="text-muted">
+        Validaciones: (1) no permite fechas futuras, (2) no permite más de 4 semanas hacia atrás,
+        (3) no permite duplicar solicitudes el mismo día, (4) no permite pedir más horas que la marca.
+    </small>
+</div>
+
+<div class="rrhh-card">
+    <h3>Mis solicitudes</h3>
+    <div class="rrhh-grid">
+        <div class="rrhh-field">
+            <label>Desde</label>
+            <InputDate class="form-control" @bind-Value="_desde" />
+        </div>
+        <div class="rrhh-field">
+            <label>Hasta</label>
+            <InputDate class="form-control" @bind-Value="_hasta" />
+        </div>
+        <div class="rrhh-field">
+            <label>Estado</label>
+            <select class="form-control" @bind="_estado">
+                <option>Todos</option>
+                <option>Pendiente</option>
+                <option>Aprobado</option>
+                <option>Rechazado</option>
+            </select>
+        </div>
+        <div class="rrhh-field rrhh-actions">
+            <button class="btn-rrhh btn-secondary" @onclick="CargarAsync" disabled="@_loading">@(_loading ? "Cargando..." : "Cargar")</button>
+        </div>
+    </div>
+
+    <div class="rrhh-table-wrap">
+        <table class="rrhh-table">
+            <thead>
+                <tr>
+                    <th>Solicitud</th>
+                    <th>Horas</th>
+                    <th>Otorgadas</th>
+                    <th>Estado</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (_lista.Count == 0)
+                {
+                    <tr><td colspan="4" class="text-muted">Sin datos</td></tr>
+                }
+                else
+                {
+                    @foreach (var it in _lista)
+                    {
+                        <tr>
+                            <td>@it.FechaSolicitud.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</td>
+                            <td>@it.HorasSolicitadas</td>
+                            <td>@it.HorasOtorgadas</td>
+                            <td>
+                                <span class="pill @PillClass(it.Estado)">@it.Estado</span>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private string? _username;
+    private bool _loading;
+    private bool _ok;
+    private string? _msg;
+
+    // Form
+    private DateTime _fecha = DateTime.Today;
+    private int _horas = 1;
+
+    // Filtros
+    private DateTime _desde = DateTime.Today.AddDays(-15);
+    private DateTime _hasta = DateTime.Today;
+    private string _estado = "Todos";
+
+    private List<HorasExtrasService.HorasExtraRowDto> _lista = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        _username = auth.User?.Identity?.Name;
+        await CargarAsync();
+    }
+
+    private async Task EnviarAsync()
+    {
+        _msg = null;
+        _ok = false;
+        _loading = true;
+
+        try
+        {
+            var res = await HorasSvc.CrearSolicitudAsync(_username ?? string.Empty, _fecha, _horas);
+            _ok = res.Ok;
+            _msg = res.Ok ? "Solicitud registrada." : res.Error;
+            if (res.Ok)
+                await CargarAsync();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task CargarAsync()
+    {
+        _msg = null;
+        _loading = true;
+        try
+        {
+            var res = await HorasSvc.ListarMisSolicitudesAsync(_username ?? string.Empty, _desde, _hasta, _estado);
+            if (!res.Ok)
+            {
+                _ok = false;
+                _msg = res.Error;
+                _lista = new();
+                return;
+            }
+
+            _lista = res.List;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private static string PillClass(string estado)
+        => estado switch
+        {
+            "Aprobado" => "pill-ok",
+            "Rechazado" => "pill-bad",
+            _ => "pill-warn",
+        };
+}

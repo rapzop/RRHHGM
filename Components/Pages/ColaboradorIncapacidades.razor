@@ -8,26 +8,38 @@
 @inject AuthenticationStateProvider AuthState
 @inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment Env
 
-<h3 class="mb-3">Incapacidades (Colaborador)</h3>
+<div class="rrhh-page">
+    <div class="rrhh-page-header">
+        <div>
+            <h3 class="rrhh-title">Incapacidades (Colaborador)</h3>
+            @if (!string.IsNullOrWhiteSpace(_debug))
+            {
+                <div class="rrhh-debug">@_debug</div>
+            }
+        </div>
+    </div>
 
-@if (!string.IsNullOrWhiteSpace(_debug))
-{
-    <div class="alert alert-info py-2">@_debug</div>
-}
+    @if (!string.IsNullOrWhiteSpace(_msg))
+    {
+        <div class="alert @(_ok ? "alert-success" : "alert-danger") rrhh-alert">@_msg</div>
+    }
 
-@if (!string.IsNullOrWhiteSpace(_msg))
-{
-    <div class="alert @(_ok ? "alert-success" : "alert-danger") py-2">@_msg</div>
-}
+    <div class="rrhh-card rrhh-mb">
+        <div class="rrhh-card-header">
+            <div>
+                <div class="rrhh-card-title">Solicitar incapacidad</div>
+                <div class="rrhh-card-subtitle">Adjunte un documento (imagen o PDF) para que el administrador lo pueda revisar.</div>
+            </div>
 
-<div class="card mb-4">
-    <div class="card-body">
-        <h5 class="card-title">Solicitar incapacidad</h5>
+            <button class="btn btn-primary btn-rrhh rrhh-btn-wide" @onclick="RegistrarAsync" disabled="@_busy">
+                @(_busy ? "Enviando…" : "Registrar")
+            </button>
+        </div>
 
-        <div class="row g-3 align-items-end">
-            <div class="col-12 col-md-3">
+        <div class="rrhh-form-grid">
+            <div>
                 <label class="form-label">Tipo incapacidad</label>
-                <select class="form-select" @bind="_tipoId">
+                <select class="form-select" @bind="_tipoId" disabled="@_busy">
                     <option value="0">Seleccione…</option>
                     @foreach (var t in _tipos)
                     {
@@ -36,78 +48,84 @@
                 </select>
             </div>
 
-            <div class="col-12 col-md-3">
+            <div>
                 <label class="form-label">Documento (imagen o PDF)</label>
 
-                <InputFile OnChange="OnArchivoSeleccionado" accept="image/*,.pdf" class="form-control" />
+                <div class="rrhh-dropzone" title="Puede arrastrar y soltar sobre el área">
+                    <InputFile id="inc-file" OnChange="OnArchivoSeleccionado" accept="image/*,.pdf" class="rrhh-dropzone-input" disabled="@_busy" />
+                    <div class="rrhh-dropzone-body">
+                        <div class="rrhh-dropzone-title">Arrastre un archivo aquí o haga clic para seleccionar</div>
+                        <div class="rrhh-dropzone-subtitle">Formatos: JPG/PNG/PDF · Máx 10MB</div>
+
+                        @if (!string.IsNullOrWhiteSpace(_archivoNombre))
+                        {
+                            <div class="rrhh-file-picked">Archivo: <b>@_archivoNombre</b></div>
+                        }
+                        else
+                        {
+                            <div class="rrhh-file-picked text-muted">Si no adjunta, se usará la ruta por defecto.</div>
+                        }
+                    </div>
+                </div>
+
                 <div class="form-text">Seleccione un archivo para que el administrador lo pueda ver.</div>
-
-                @if (!string.IsNullOrWhiteSpace(_archivoNombre))
-                {
-                    <div class="mt-1"><small>Archivo: <b>@_archivoNombre</b></small></div>
-                }
             </div>
 
-            <div class="col-12 col-md-2">
+            <div>
                 <label class="form-label">Fecha inicio</label>
-                <input class="form-control" type="date" @bind="_fechaInicio" />
+                <input class="form-control" type="date" @bind="_fechaInicio" disabled="@_busy" />
             </div>
 
-            <div class="col-12 col-md-2">
+            <div>
                 <label class="form-label">Fecha finaliza</label>
-                <input class="form-control" type="date" @bind="_fechaFin" />
+                <input class="form-control" type="date" @bind="_fechaFin" disabled="@_busy" />
             </div>
 
-            <div class="col-12 col-md-2 d-grid">
-                <button class="btn btn-primary" @onclick="RegistrarAsync" disabled="@_busy">
-                    @(_busy ? "Enviando…" : "Registrar")
-                </button>
-            </div>
-
-            <div class="col-12">
+            <div class="rrhh-span-2">
                 <label class="form-label">Motivo</label>
-                <input class="form-control" @bind="_motivo" placeholder="Ej: Incapacidad por gripe" />
-            </div>
-
-            <div class="col-12">
-                <small class="text-muted">
+                <input class="form-control" @bind="_motivo" placeholder="Ej: Incapacidad por gripe" disabled="@_busy" />
+                <div class="form-text">
                     Validaciones: (1) no permite fechas futuras (mañana), (2) rango de fechas,
                     (3) no permite duplicar incapacidad para la misma persona en el mismo día.
-                </small>
+                </div>
             </div>
         </div>
     </div>
-</div>
 
-<div class="card">
-    <div class="card-body">
-        <div class="row g-3 align-items-end mb-2">
-            <div class="col-12 col-md-3">
+    <div class="rrhh-card">
+        <div class="rrhh-card-header">
+            <div>
+                <div class="rrhh-card-title">Historial</div>
+                <div class="rrhh-card-subtitle">Filtre por rango de fechas y estado.</div>
+            </div>
+
+            <button class="btn btn-primary btn-rrhh rrhh-btn-wide" @onclick="CargarAsync" disabled="@_busy">
+                @(_busy ? "Cargando…" : "Cargar")
+            </button>
+        </div>
+
+        <div class="rrhh-filter-grid">
+            <div>
                 <label class="form-label">Desde</label>
-                <input class="form-control" type="date" @bind="_filtroDesde" />
+                <input class="form-control" type="date" @bind="_filtroDesde" disabled="@_busy" />
             </div>
-            <div class="col-12 col-md-3">
+            <div>
                 <label class="form-label">Hasta</label>
-                <input class="form-control" type="date" @bind="_filtroHasta" />
+                <input class="form-control" type="date" @bind="_filtroHasta" disabled="@_busy" />
             </div>
-            <div class="col-12 col-md-3">
+            <div>
                 <label class="form-label">Estado</label>
-                <select class="form-select" @bind="_estado">
+                <select class="form-select" @bind="_estado" disabled="@_busy">
                     <option value="Todos">Todos</option>
                     <option value="Pendiente">Pendiente</option>
                     <option value="Aprobado">Aprobado</option>
                     <option value="Rechazado">Rechazado</option>
                 </select>
             </div>
-            <div class="col-12 col-md-3 d-grid">
-                <button class="btn btn-primary" @onclick="CargarAsync" disabled="@_busy">
-                    @(_busy ? "Cargando…" : "Cargar")
-                </button>
-            </div>
         </div>
 
-        <div class="table-responsive">
-            <table class="table table-sm align-middle">
+        <div class="rrhh-table-wrap">
+            <table class="table table-sm table-striped table-hover align-middle rrhh-table">
                 <thead>
                     <tr>
                         <th>Solicitud</th>
@@ -131,11 +149,9 @@
                                 <td>@it.FechaSolicitud.ToString("dd/MM/yyyy HH:mm")</td>
                                 <td>@it.FechaInicio.ToString("dd/MM/yyyy")</td>
                                 <td>@it.FechaFinaliza.ToString("dd/MM/yyyy")</td>
-                                <td>@it.DiasIncapacidad</td>
-                                <td>
-                                    <span class="badge rounded-pill @EstadoBadge(it.EstadoDesc)">@it.EstadoDesc</span>
-                                </td>
-                                <td>@it.Motivo</td>
+                                <td><span class="rrhh-badge rrhh-badge--info">@it.DiasIncapacidad d</span></td>
+                                <td><span class="rrhh-badge @EstadoBadgeClass(it.EstadoDesc)">@it.EstadoDesc</span></td>
+                                <td class="rrhh-truncate" title="@it.Motivo">@it.Motivo</td>
                             </tr>
                         }
                     }
@@ -161,7 +177,6 @@
     private IBrowserFile? _archivo;
     private string _archivoNombre = string.Empty;
     private List<IncapacidadesService.TipoIncapacidadOption> _tipos = new();
-
 
 
 
@@ -285,11 +300,6 @@
         return $"/uploads/incapacidades/{fileName}";
     }
 
-    private sealed class TipoIncapacidadOption
-    {
-        public int Id { get; set; }
-        public string Descripcion { get; set; } = string.Empty;
-    }
     private async Task CargarAsync()
     {
         if (string.IsNullOrWhiteSpace(_username))
@@ -318,5 +328,13 @@
         "Rechazado" => "bg-danger",
         "Pendiente" => "bg-warning text-dark",
         _ => "bg-secondary"
+    };
+
+    private static string EstadoBadgeClass(string estado) => estado switch
+    {
+        "Aprobado" => "rrhh-badge--ok",
+        "Rechazado" => "rrhh-badge--bad",
+        "Pendiente" => "rrhh-badge--pending",
+        _ => "rrhh-badge--neutral"
     };
 }

@@ -2,103 +2,115 @@
 @using RRHHGM.Components.Incapacidades
 @inject IncapacidadesService IncSvc
 
-<h3>Incapacidades (Admin)</h3>
-
-@if (!string.IsNullOrWhiteSpace(_msg))
-{
-    <div class="alert @_msgClass">@_msg</div>
-}
-
-<div class="rrhh-card">
-    <div class="rrhh-row rrhh-row-3">
+<div class="rrhh-page">
+    <div class="rrhh-page-header">
         <div>
-            <label>Desde</label>
-            <input type="date" @bind="_desde" />
+            <h3 class="rrhh-title">Incapacidades (Admin)</h3>
+            <div class="rrhh-subtitle">Aprobar / rechazar solicitudes y revisar documentos adjuntos.</div>
         </div>
-        <div>
-            <label>Hasta</label>
-            <input type="date" @bind="_hasta" />
-        </div>
-        <div>
-            <label>Estado</label>
-            <select @bind="_estado">
-                <option>Pendiente</option>
-                <option>Todos</option>
-                <option>Aprobado</option>
-                <option>Rechazado</option>
-            </select>
+        <button class="btn btn-primary btn-rrhh rrhh-btn-wide" @onclick="CargarAsync">Cargar</button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_msg))
+    {
+        <div class="alert @_msgClass rrhh-alert">@_msg</div>
+    }
+
+    <div class="rrhh-card rrhh-mb">
+        <div class="rrhh-filter-grid">
+            <div>
+                <label class="form-label">Desde</label>
+                <input class="form-control" type="date" @bind="_desde" />
+            </div>
+            <div>
+                <label class="form-label">Hasta</label>
+                <input class="form-control" type="date" @bind="_hasta" />
+            </div>
+            <div>
+                <label class="form-label">Estado</label>
+                <select class="form-select" @bind="_estado">
+                    <option value="Pendiente">Pendiente</option>
+                    <option value="Todos">Todos</option>
+                    <option value="Aprobado">Aprobado</option>
+                    <option value="Rechazado">Rechazado</option>
+                </select>
+            </div>
         </div>
     </div>
 
-    <div class="rrhh-row rrhh-row-1" style="margin-top: 12px;">
-        <button class="btn-rrhh" @onclick="CargarAsync">Cargar</button>
-    </div>
-</div>
-
-<div class="rrhh-card" style="margin-top: 12px;">
-    <table class="rrhh-table">
-        <thead>
-            <tr>
-                <th>Solicitud</th>
-                <th>ColabId</th>
-                <th>Cédula</th>
-                <th>Colaborador</th>
-                <th>Inicio</th>
-                <th>Finaliza</th>
-                <th>Días</th>
-                <th>Tipo</th>
-                <th>Motivo</th>
-                <th>Documento</th>
-                <th>Estado</th>
-                <th>Acciones</th>
-            </tr>
-        </thead>
-        <tbody>
-            @if (_list.Count == 0)
-            {
-                <tr><td colspan="12">Sin datos</td></tr>
-            }
-            else
-            {
-                @foreach (var x in _list)
-                {
+    <div class="rrhh-card">
+        <div class="rrhh-table-wrap">
+            <table class="table table-sm table-striped table-hover align-middle rrhh-table">
+                <thead>
                     <tr>
-                        <td>@x.FechaSolicitud.ToString("dd/MM/yyyy HH:mm")</td>
-                        <td>@x.ColabId</td>
-                        <td>@x.Cedula</td>
-                        <td>@x.ColaboradorNombre</td>
-                        <td>@x.FechaInicio.ToString("dd/MM/yyyy")</td>
-                        <td>@x.FechaFinaliza.ToString("dd/MM/yyyy")</td>
-                        <td>@x.DiasIncapacidad</td>
-                        <td>@x.TipoDesc</td>
-                        <td>@x.Motivo</td>
-                        <td>
-                            @if (!string.IsNullOrWhiteSpace(x.DocumentoAdjunto))
-                            {
-                                <a class="btn btn-outline-primary btn-sm" href="@x.DocumentoAdjunto" target="_blank" rel="noopener noreferrer">Ver</a>
-                            }
-                            else
-                            {
-                                <span class="text-muted">-</span>
-                            }
-                        </td>
-                        <td>@x.EstadoDesc</td>
-                        <td>
-                            @if (x.EstadoDesc == "Pendiente")
-                            {
-                                <button class="btn btn-success btn-sm" @onclick="() => AprobarAsync(x)">Aprobar</button>
-                                <button class="btn btn-danger btn-sm" style="margin-left:6px;" @onclick="() => RechazarAsync(x)">Rechazar</button>
-                            }
-                            else
-                            {
-                                <span>-</span>
-                            }
-                        </td>
+                        <th>Solicitud</th>
+                        <th>ColabId</th>
+                        <th>Cédula</th>
+                        <th>Colaborador</th>
+                        <th>Inicio</th>
+                        <th>Finaliza</th>
+                        <th>Días</th>
+                        <th>Tipo</th>
+                        <th>Motivo</th>
+                        <th>Documento</th>
+                        <th>Estado</th>
+                        <th>Acciones</th>
                     </tr>
-                }
-            }
-        </tbody>
-    </table>
+                </thead>
+                <tbody>
+                    @if (_list.Count == 0)
+                    {
+                        <tr><td colspan="12" class="text-muted">Sin datos</td></tr>
+                    }
+                    else
+                    {
+                        @foreach (var x in _list)
+                        {
+                            <tr>
+                                <td>@x.FechaSolicitud.ToString("dd/MM/yyyy HH:mm")</td>
+                                <td>@x.ColabId</td>
+                                <td>@x.Cedula</td>
+                                <td class="rrhh-truncate" title="@x.ColaboradorNombre">@x.ColaboradorNombre</td>
+                                <td>@x.FechaInicio.ToString("dd/MM/yyyy")</td>
+                                <td>@x.FechaFinaliza.ToString("dd/MM/yyyy")</td>
+                                <td><span class="rrhh-badge rrhh-badge--info">@x.DiasIncapacidad d</span></td>
+                                <td class="rrhh-truncate" title="@x.TipoDesc">@x.TipoDesc</td>
+                                <td class="rrhh-truncate" title="@x.Motivo">@x.Motivo</td>
+                                <td>
+                                    @if (!string.IsNullOrWhiteSpace(x.DocumentoAdjunto))
+                                    {
+                                        <a class="btn btn-outline-primary btn-sm rrhh-action-btn" href="@x.DocumentoAdjunto" target="_blank" rel="noopener noreferrer">
+                                            Ver
+                                        </a>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">-</span>
+                                    }
+                                </td>
+                                <td>
+                                    <span class="rrhh-badge @EstadoBadgeClass(x.EstadoDesc)">@x.EstadoDesc</span>
+                                </td>
+                                <td>
+                                    @if (x.EstadoDesc == "Pendiente")
+                                    {
+                                        <div class="rrhh-actions">
+                                            <button class="btn btn-success btn-sm rrhh-action-btn" @onclick="() => AprobarAsync(x)">Aprobar</button>
+                                            <button class="btn btn-danger btn-sm rrhh-action-btn" @onclick="() => RechazarAsync(x)">Rechazar</button>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">-</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
 </div>
 
 @code {
@@ -169,4 +181,12 @@
         _msg = "Incapacidad rechazada.";
         await CargarAsync();
     }
+
+    private static string EstadoBadgeClass(string estado) => estado switch
+    {
+        "Aprobado" => "rrhh-badge--ok",
+        "Rechazado" => "rrhh-badge--bad",
+        "Pendiente" => "rrhh-badge--pending",
+        _ => "rrhh-badge--neutral"
+    };
 }

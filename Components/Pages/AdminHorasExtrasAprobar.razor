@@ -1,6 +1,179 @@
-﻿@page "/admin/horas-extras/aprobar"
+﻿@page "/admin/horesextras/aprobar"
 @rendermode InteractiveServer
-@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 
-<h3>Aprobar Horas Extras</h3>
-<p>Listado de solicitudes pendientes para aprobar/rechazar.</p>
+@using System.Globalization
+@using Microsoft.AspNetCore.Components.Forms
+@using RRHHGM.Components.HorasExtras
+
+@inject HorasExtrasService HorasSvc
+
+<div class="rrhh-title">
+    <h1>Horas extra (Admin)</h1>
+    <p>Apruebe o rechace solicitudes de horas extra.</p>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_msg))
+{
+    <div class="alert @(_ok ? "alert-success" : "alert-danger")">@_msg</div>
+}
+
+<div class="rrhh-card">
+    <h3>Filtros</h3>
+    <div class="rrhh-grid">
+        <div class="rrhh-field">
+            <label>Desde</label>
+            <InputDate class="form-control" @bind-Value="_desde" />
+        </div>
+        <div class="rrhh-field">
+            <label>Hasta</label>
+            <InputDate class="form-control" @bind-Value="_hasta" />
+        </div>
+        <div class="rrhh-field">
+            <label>Estado</label>
+            <select class="form-control" @bind="_estado">
+                <option>Todos</option>
+                <option>Pendiente</option>
+                <option>Aprobado</option>
+                <option>Rechazado</option>
+            </select>
+        </div>
+        <div class="rrhh-field rrhh-actions">
+            <button class="btn-rrhh btn-secondary" @onclick="CargarAsync" disabled="@_loading">@(_loading ? "Cargando..." : "Cargar")</button>
+        </div>
+    </div>
+</div>
+
+<div class="rrhh-card">
+    <h3>Solicitudes</h3>
+
+    <div class="rrhh-table-wrap">
+        <table class="rrhh-table">
+            <thead>
+                <tr>
+                    <th>Solicitud</th>
+                    <th>ColabId</th>
+                    <th>Cédula</th>
+                    <th>Colaborador</th>
+                    <th>Horas</th>
+                    <th>Otorgadas</th>
+                    <th>Estado</th>
+                    <th style="width: 170px;">Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (_lista.Count == 0)
+                {
+                    <tr><td colspan="8" class="text-muted">Sin datos</td></tr>
+                }
+                else
+                {
+                    @foreach (var it in _lista)
+                    {
+                        var isPendiente = it.Estado == "Pendiente";
+                        <tr>
+                            <td>@it.FechaSolicitud.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</td>
+                            <td>@it.ColabId</td>
+                            <td>@it.Cedula</td>
+                            <td>@it.Colaborador</td>
+                            <td>@it.HorasSolicitadas</td>
+                            <td>@it.HorasOtorgadas</td>
+                            <td>
+                                <span class="pill @PillClass(it.Estado)">@it.Estado</span>
+                            </td>
+                            <td>
+                                <div class="rrhh-inline-actions">
+                                    <button class="btn-rrhh btn-primary" disabled="@(!isPendiente || _loading)" @onclick="() => AprobarAsync(it)">Aprobar</button>
+                                    <button class="btn-rrhh btn-danger" disabled="@(!isPendiente || _loading)" @onclick="() => RechazarAsync(it)">Rechazar</button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <small class="text-muted">Nota: Solo se pueden aprobar/rechazar solicitudes en estado <b>Pendiente</b>.</small>
+</div>
+
+@code {
+    private bool _loading;
+    private bool _ok;
+    private string? _msg;
+
+    private DateTime _desde = DateTime.Today.AddDays(-28);
+    private DateTime _hasta = DateTime.Today;
+    private string _estado = "Pendiente";
+
+    private List<HorasExtrasService.HorasExtraAdminRowDto> _lista = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _msg = null;
+        _loading = true;
+        try
+        {
+            var res = await HorasSvc.ListarSolicitudesAdminAsync(_desde, _hasta, _estado);
+            if (!res.Ok)
+            {
+                _ok = false;
+                _msg = res.Error;
+                _lista = new();
+                return;
+            }
+
+            _lista = res.List;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task AprobarAsync(HorasExtrasService.HorasExtraAdminRowDto it)
+    {
+        _msg = null;
+        _loading = true;
+        try
+        {
+            var res = await HorasSvc.AprobarAsync(it.FechaSolicitud, it.ColabId, it.Cedula);
+            _ok = res.Ok;
+            _msg = res.Ok ? "Solicitud aprobada." : res.Error;
+            if (res.Ok) await CargarAsync();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task RechazarAsync(HorasExtrasService.HorasExtraAdminRowDto it)
+    {
+        _msg = null;
+        _loading = true;
+        try
+        {
+            var res = await HorasSvc.RechazarAsync(it.FechaSolicitud, it.ColabId, it.Cedula);
+            _ok = res.Ok;
+            _msg = res.Ok ? "Solicitud rechazada." : res.Error;
+            if (res.Ok) await CargarAsync();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private static string PillClass(string estado)
+        => estado switch
+        {
+            "Aprobado" => "pill-ok",
+            "Rechazado" => "pill-bad",
+            _ => "pill-warn",
+        };
+}
