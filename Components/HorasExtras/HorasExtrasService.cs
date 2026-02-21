@@ -221,13 +221,17 @@ WHERE s.name = 'rrhh'
             return (false, "Debe ingresar una cantidad de horas válida.");
 
         var fecha = fechaTrabajo.Date;
+        var hoy = DateTime.Today;
 
-        if (fecha > DateTime.Today)
-            return (false, "No se pueden solicitar horas extras para una fecha futura (mañana o más).");
+        //if (fecha > DateTime.Today)
+           // return (false, "No se pueden solicitar horas extras para una fecha futura (mañana o más).");
 
         // "hace un mes (no debe)" -> se restringe a 4 semanas (28 días)
         if (fecha < DateTime.Today.AddDays(-28))
             return (false, "No se pueden solicitar horas extras de fechas mayores a 4 semanas.");
+
+        if (fecha >= hoy.AddDays(28))
+            return (false, "No se pueden solicitar horas extra para dentro de 4 semanas o más.");
 
         try
         {
