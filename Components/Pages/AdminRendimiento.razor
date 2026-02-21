@@ -2,5 +2,365 @@
 @rendermode InteractiveServer
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 
-<h3>Evaluación de Rendimiento Laboral</h3>
-<p>Ingresar/visualizar métricas por colaborador.</p>
+@using RRHHGM.Components.Rendimiento
+@using RRHHGM.Components.Notificaciones
+@inject EvaluacionRendimientoService RendimientoService
+@inject NotificacionesService NotificacionesService
+
+<div class="rrhh-title">Rendimiento (Admin)</div>
+<div class="rrhh-subtle">Registrar y consultar evaluaciones por colaborador.</div>
+
+@if (!string.IsNullOrWhiteSpace(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+@if (!string.IsNullOrWhiteSpace(_ok))
+{
+    <div class="alert alert-success">@_ok</div>
+}
+
+<div class="rrhh-card">
+    <div class="rrhh-grid">
+        <div class="rrhh-col-6">
+            <label class="form-label">Colaborador</label>
+            <select class="form-select" @bind="_colabKey" @bind:after="OnColabChanged">
+                @foreach (var c in _colaboradores)
+                {
+                    <option value="@c.Key">@c.NombreCompleto (@c.Cedula)</option>
+                }
+            </select>
+        </div>
+
+        <div class="rrhh-col-3">
+            <label class="form-label">Fecha evaluación</label>
+            <input type="date" class="form-control" @bind-value="_fechaEval" @bind-value:format="yyyy-MM-dd" />
+        </div>
+
+        <div class="rrhh-col-3">
+            <button class="btn-rrhh btn-rrhh-primary" style="width:100%;" type="button" @onclick="Cargar" disabled="@_busy">
+                Cargar
+            </button>
+        </div>
+    </div>
+</div>
+
+<div class="rrhh-card">
+    <div class="rrhh-grid">
+        <div class="rrhh-col-3">
+            <label class="form-label">Periodo inicio</label>
+            <input type="date" class="form-control" @bind-value="_periodoInicio" @bind-value:format="yyyy-MM-dd" />
+        </div>
+
+        <div class="rrhh-col-3">
+            <label class="form-label">Periodo fin</label>
+            <input type="date" class="form-control" @bind-value="_periodoFin" @bind-value:format="yyyy-MM-dd" />
+        </div>
+
+        <div class="rrhh-col-3">
+            <label class="form-label">% Asistencia</label>
+            <input type="number" class="form-control" step="0.01" min="0" max="100" @bind="_porcenAsistencia" @oninput="(_) => Recalcular()" />
+        </div>
+
+        <div class="rrhh-col-3">
+            <label class="form-label">Horas trabajadas</label>
+            <input type="number" class="form-control" step="0.01" min="0" @bind="_horasTrabajadas" @oninput="(_) => Recalcular()" />
+        </div>
+
+        <div class="rrhh-col-3">
+            <label class="form-label">Incapacidades</label>
+            <input type="number" class="form-control" min="0" @bind="_incapacidades" @oninput="(_) => Recalcular()" />
+        </div>
+
+        <div class="rrhh-col-3">
+            <label class="form-label">Permisos</label>
+            <input type="number" class="form-control" min="0" @bind="_cantPermisos" @oninput="(_) => Recalcular()" />
+        </div>
+
+        <div class="rrhh-col-3">
+            <label class="form-label">Puntaje</label>
+            <input type="number" class="form-control" step="0.01" min="0" max="100" @bind="_puntaje" />
+            <div class="rrhh-subtle" style="margin-top:6px;">Se puede recalcular o ajustar manualmente.</div>
+        </div>
+
+        <div class="rrhh-col-3">
+            <button class="btn-rrhh btn-rrhh-secondary" style="width:100%;" type="button" @onclick="Recalcular" disabled="@_busy">
+                Recalcular
+            </button>
+        </div>
+
+        <div class="rrhh-col-12">
+            <label style="display:flex; gap:10px; align-items:center; margin-top:4px;">
+                <input type="checkbox" @bind="_enviarNotif" />
+                Enviar notificación al colaborador al guardar/actualizar
+            </label>
+        </div>
+
+        <div class="rrhh-col-12" style="display:flex; gap:10px; justify-content:flex-end;">
+            <button class="btn-rrhh btn-rrhh-primary" type="button" @onclick="Guardar" disabled="@_busy">
+                @(_editMode ? "Actualizar" : "Guardar")
+            </button>
+
+            <button class="btn-rrhh btn-rrhh-secondary" type="button" @onclick="Limpiar" disabled="@_busy">
+                Limpiar
+            </button>
+
+            <button class="btn-rrhh btn-rrhh-danger" type="button" @onclick="Eliminar" disabled="@(!_editMode || _busy)">
+                Eliminar
+            </button>
+        </div>
+    </div>
+</div>
+
+<div class="rrhh-card">
+    <table class="rrhh-table">
+        <thead>
+            <tr>
+                <th>Fecha</th>
+                <th>Periodo</th>
+                <th>% Asistencia</th>
+                <th>Horas</th>
+                <th>Permisos</th>
+                <th>Incapacidades</th>
+                <th>Puntaje</th>
+                <th style="width:120px;">Acción</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_list.Count == 0)
+            {
+                <tr><td colspan="8" class="text-muted">Sin evaluaciones para el rango.</td></tr>
+            }
+            else
+            {
+                @foreach (var e in _list)
+                {
+                    <tr>
+                        <td>@e.FechaEvaluacion.ToString("dd/MM/yyyy")</td>
+                        <td>@e.PeriodoInicio.ToString("dd/MM") - @e.PeriodoFin.ToString("dd/MM")</td>
+                        <td>@e.PorcenAsistencia</td>
+                        <td>@e.HorasTrabajadas</td>
+                        <td>@e.CantPermisos</td>
+                        <td>@e.Incapacidades</td>
+                        <td><span class="score-pill">@e.Puntaje</span></td>
+                        <td>
+                            <button class="btn-rrhh btn-rrhh-secondary" type="button" @onclick="() => Editar(e)" disabled="@_busy">
+                                Editar
+                            </button>
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private bool _busy;
+    private string? _error;
+    private string? _ok;
+
+    private List<EvaluacionRendimientoService.ColaboradorLookupDto> _colaboradores = new();
+    private string _colabKey = "";
+    private int _colabId;
+    private long _cedula;
+
+    private bool _editMode;
+    private bool _enviarNotif = true;
+
+    private DateTime _fechaEval = DateTime.Today;
+    private DateTime _periodoInicio = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime _periodoFin = DateTime.Today;
+
+    private decimal _porcenAsistencia = 100m;
+    private decimal _horasTrabajadas = 160m;
+    private int _incapacidades = 0;
+    private int _cantPermisos = 0;
+    private decimal _puntaje = 0m;
+
+    private List<EvaluacionRendimientoService.EvaluacionRowDto> _list = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _colaboradores = await RendimientoService.GetColaboradoresAsync();
+        if (_colaboradores.Count > 0)
+        {
+            _colabKey = _colaboradores[0].Key;
+            ParseColabKey();
+            Recalcular();
+            await Cargar();
+        }
+    }
+
+    private void ParseColabKey()
+    {
+        var parts = (_colabKey ?? "").Split('|');
+        if (parts.Length == 2 && int.TryParse(parts[0], out var id) && long.TryParse(parts[1], out var ced))
+        {
+            _colabId = id;
+            _cedula = ced;
+        }
+    }
+
+    private async Task OnColabChanged()
+    {
+        ParseColabKey();
+        LimpiarSoloFormulario();
+        await Cargar();
+    }
+
+    private async Task Cargar()
+    {
+        _error = null;
+        _ok = null;
+
+        _busy = true;
+        try
+        {
+            var (ok, err, list) = await RendimientoService.GetEvaluacionesAsync(_colabId, _cedula, DateTime.Today.AddMonths(-12), DateTime.Today);
+            if (!ok) _error = err;
+            _list = list;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Recalcular()
+    {
+        // Regla simple (académica):
+        // - Asistencia pesa 50 puntos (0..100 => 0..50)
+        // - Horas trabajadas (0..160+) pesa 40 puntos (cap a 160)
+        // - Penaliza permisos/incapacidades hasta 10 puntos
+        var asistencia = Clamp(_porcenAsistencia, 0m, 100m) * 0.50m; // 0..50
+        var horasNorm = Clamp(_horasTrabajadas, 0m, 160m) / 160m;    // 0..1
+        var horas = horasNorm * 40m;                                 // 0..40
+
+        var penal = (_cantPermisos * 1m) + (_incapacidades * 2m);
+        penal = Clamp(penal, 0m, 10m);
+
+        _puntaje = Math.Round(Clamp(asistencia + horas - penal, 0m, 100m), 2);
+    }
+
+    private static decimal Clamp(decimal v, decimal min, decimal max)
+        => v < min ? min : (v > max ? max : v);
+
+    private async Task Guardar()
+    {
+        _error = null;
+        _ok = null;
+
+        if (_colabId <= 0 || _cedula <= 0)
+        {
+            _error = "Debe seleccionar un colaborador válido.";
+            return;
+        }
+
+        if (_periodoFin.Date < _periodoInicio.Date)
+        {
+            _error = "El periodo fin no puede ser menor al periodo inicio.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var dto = new EvaluacionRendimientoService.EvaluacionUpsertDto
+            {
+                ColaboradorId = _colabId,
+                Cedula = _cedula,
+                FechaEvaluacion = _fechaEval.Date,
+                PeriodoInicio = _periodoInicio.Date,
+                PeriodoFin = _periodoFin.Date,
+                PorcenAsistencia = _porcenAsistencia,
+                HorasTrabajadas = _horasTrabajadas,
+                Incapacidades = _incapacidades,
+                CantPermisos = _cantPermisos,
+                Puntaje = _puntaje
+            };
+
+            (bool ok, string? err) res = _editMode
+                ? await RendimientoService.ActualizarAsync(dto)
+                : await RendimientoService.CrearAsync(dto);
+
+            if (!res.ok)
+            {
+                _error = res.err;
+                return;
+            }
+
+            _ok = _editMode ? "Evaluación actualizada." : "Evaluación guardada.";
+
+            if (_enviarNotif)
+            {
+                var msg = $"Se registró/actualizó una evaluación de rendimiento. Puntaje: {_puntaje}.";
+                await NotificacionesService.CrearAsync(_colabId, _cedula, msg);
+            }
+
+            await Cargar();
+            LimpiarSoloFormulario();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Editar(EvaluacionRendimientoService.EvaluacionRowDto e)
+    {
+        _editMode = true;
+
+        _fechaEval = e.FechaEvaluacion.Date;
+        _periodoInicio = e.PeriodoInicio.Date;
+        _periodoFin = e.PeriodoFin.Date;
+
+        _porcenAsistencia = e.PorcenAsistencia;
+        _horasTrabajadas = e.HorasTrabajadas;
+        _incapacidades = e.Incapacidades;
+        _cantPermisos = e.CantPermisos;
+        _puntaje = e.Puntaje;
+    }
+
+    private async Task Eliminar()
+    {
+        _error = null;
+        _ok = null;
+
+        _busy = true;
+        try
+        {
+            var (ok, err) = await RendimientoService.EliminarAsync(_fechaEval.Date, _colabId, _cedula);
+            if (!ok) _error = err;
+            else _ok = "Evaluación eliminada.";
+
+            await Cargar();
+            LimpiarSoloFormulario();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Limpiar()
+    {
+        _error = null;
+        _ok = null;
+        LimpiarSoloFormulario();
+    }
+
+    private void LimpiarSoloFormulario()
+    {
+        _editMode = false;
+
+        _fechaEval = DateTime.Today;
+        _periodoInicio = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+        _periodoFin = DateTime.Today;
+
+        _porcenAsistencia = 100m;
+        _horasTrabajadas = 160m;
+        _incapacidades = 0;
+        _cantPermisos = 0;
+        Recalcular();
+    }
+}

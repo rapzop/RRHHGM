@@ -2,5 +2,410 @@
 @rendermode InteractiveServer
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 
+@using System.Globalization
+@using RRHHGM.Components.Reportes
+@inject ConsultasReportesService ConsultasService
+@inject MantenimientosService MantenimientosService
+
 <h3>Reportes / Consultas / Mantenimientos</h3>
-<p>Sección general para cumplir con reportes y consultas solicitadas en pruebas.</p>
+<p>Esta vista agrupa los requerimientos del módulo de <b>Consultas</b>, <b>Reportes</b> y <b>Mantenimientos</b>.</p>
+
+<div style="display:flex; gap:10px; margin:12px 0; flex-wrap:wrap;">
+    <button class="btn @(Tab == "consultas" ? "btn-primary" : "")" @onclick='@(() => Tab = "consultas")'>Consultas / Reportes</button>
+    <button class="btn @(Tab == "mantenimientos" ? "btn-primary" : "")" @onclick='@(() => Tab = "mantenimientos")'>Mantenimientos</button>
+</div>
+
+@if (Tab == "consultas")
+{
+    <div class="card" style="padding:16px; margin-bottom:16px;">
+        <h4 style="margin-top:0;">Consultas / Reportes</h4>
+
+        <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;">
+            <div>
+                <label><b>Consulta</b></label><br />
+                <select @bind="SelectedConsulta" style="min-width:320px;">
+                    @foreach (var opt in Opciones)
+                    {
+                        <option value="@opt.Key">@opt.Label</option>
+                    }
+                </select>
+            </div>
+
+            @if (RequiereColaborador(SelectedConsulta))
+            {
+                <div style="min-width:360px;">
+                    <label><b>Colaborador</b></label><br />
+                    <select @bind="SelectedColabKey" style="min-width:360px;">
+                        <option value="">-- Seleccionar --</option>
+                        @foreach (var c in Colabs)
+                        {
+                            <option value="@Key(c)">@($"{c.IdColaborador} | {c.Cedula} | {c.NombreCompleto}")</option>
+                        }
+                    </select>
+                </div>
+            }
+
+            @if (SelectedConsulta == ConsultaKey.MarcasMes)
+            {
+                <div>
+                    <label><b>Año</b></label><br />
+                    <input type="number" min="2000" max="2100" @bind="AnoMarcas" style="width:110px;" />
+                </div>
+                <div>
+                    <label><b>Mes</b></label><br />
+                    <input type="number" min="1" max="12" @bind="MesMarcas" style="width:90px;" />
+                </div>
+            }
+
+            @if (SelectedConsulta == ConsultaKey.PlanillaPeriodo)
+            {
+                <div>
+                    <label><b>Periodo inicio</b></label><br />
+                    <input type="date" @bind-value="PeriodoInicio" @bind-value:format="yyyy-MM-dd" />
+                </div>
+                <div>
+                    <label><b>Periodo finaliza</b></label><br />
+                    <input type="date" @bind-value="PeriodoFinal" @bind-value:format="yyyy-MM-dd" />
+                </div>
+            }
+
+            @if (SelectedConsulta == ConsultaKey.AguinaldosAno)
+            {
+                <div>
+                    <label><b>Año (opcional)</b></label><br />
+                    <input type="number" min="0" max="2100" @bind="AnoAguinaldo" style="width:110px;" />
+                    <div style="font-size:12px; opacity:.8; margin-top:4px;">Use <b>0</b> para ver todos.</div>
+                </div>
+            }
+
+            <button class="btn btn-primary" @onclick="Ejecutar">Ejecutar</button>
+            <button class="btn" @onclick="Limpiar">Limpiar</button>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(MsgError))
+        {
+            <div style="margin-top:10px; color:#b00020;"><b>@MsgError</b></div>
+        }
+
+        @if (Result is not null)
+        {
+            <div style="margin-top:14px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                    <h5 style="margin:0;">@Result.Title</h5>
+
+                    @if (Result.Rows.Count > 0)
+                    {
+                        <a class="btn" href="@CsvHref" download="reporte.csv">Exportar CSV</a>
+                    }
+                </div>
+
+                @if (Result.Rows.Count == 0)
+                {
+                    <div style="margin-top:10px;">Sin resultados.</div>
+                }
+                else
+                {
+                    <div style="overflow:auto; margin-top:10px;">
+                        <table class="nomina-table">
+                            <thead>
+                                <tr>
+                                    @foreach (var c in Result.Columns)
+                                    {
+                                        <th>@c</th>
+                                    }
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in Result.Rows)
+                                {
+                                    <tr>
+                                        @foreach (var v in r)
+                                        {
+                                            <td>@v</td>
+                                        }
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+
+@if (Tab == "mantenimientos")
+{
+    <div class="card" style="padding:16px; margin-bottom:16px;">
+        <h4 style="margin-top:0;">Mantenimientos</h4>
+        <p style="margin-top:0;">CRUD básico de catálogos (Departamentos y Puestos). No modifica el esquema de la BD.</p>
+
+        <div style="display:flex; gap:10px; margin-bottom:12px; flex-wrap:wrap;">
+            <button class="btn @(MantTab == "deptos" ? "btn-primary" : "")" @onclick='@(() => MantTab = "deptos")'>Departamentos</button>
+            <button class="btn @(MantTab == "puestos" ? "btn-primary" : "")" @onclick='@(() => MantTab = "puestos")'>Puestos</button>
+            <button class="btn" @onclick="CargarMantenimientos">Recargar</button>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(MsgMant))
+        {
+            <div style="margin-bottom:10px;"><b>@MsgMant</b></div>
+        }
+
+        @if (MantTab == "deptos")
+        {
+            <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:12px;">
+                <div>
+                    <label><b>Nuevo departamento</b></label><br />
+                    <input @bind="NuevoDepto" placeholder="Nombre" style="min-width:260px;" />
+                </div>
+                <button class="btn btn-primary" @onclick="CrearDepto">Crear</button>
+            </div>
+
+            <div style="overflow:auto;">
+                <table class="nomina-table">
+                    <thead>
+                        <tr>
+                            <th class="center">Id</th>
+                            <th>Nombre</th>
+                            <th class="center">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in Departamentos)
+                        {
+                            <tr>
+                                <td class="center">@d.Id</td>
+                                <td>
+                                    <input @bind="d.Nombre" style="min-width:320px;" />
+                                </td>
+                                <td class="center">
+                                    <button class="btn" @onclick="(() => GuardarDepto(d))">Guardar</button>
+                                    <button class="btn" @onclick="(() => EliminarDepto(d.Id))">Eliminar</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        @if (MantTab == "puestos")
+        {
+            <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:12px;">
+                <div>
+                    <label><b>Nuevo puesto</b></label><br />
+                    <input @bind="NuevoPuesto" placeholder="Nombre" style="min-width:260px;" />
+                </div>
+                <button class="btn btn-primary" @onclick="CrearPuesto">Crear</button>
+            </div>
+
+            <div style="overflow:auto;">
+                <table class="nomina-table">
+                    <thead>
+                        <tr>
+                            <th class="center">Id</th>
+                            <th>Nombre</th>
+                            <th class="center">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in Puestos)
+                        {
+                            <tr>
+                                <td class="center">@p.Id</td>
+                                <td>
+                                    <input @bind="p.Nombre" style="min-width:320px;" />
+                                </td>
+                                <td class="center">
+                                    <button class="btn" @onclick="(() => GuardarPuesto(p))">Guardar</button>
+                                    <button class="btn" @onclick="(() => EliminarPuesto(p.Id))">Eliminar</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private string Tab = "consultas";
+    private string MantTab = "deptos";
+
+    private readonly CultureInfo _cr = new("es-CR");
+
+    private readonly List<(ConsultaKey Key, string Label)> Opciones = new()
+    {
+        (ConsultaKey.UsuariosActivos, "Visualizar usuarios activos"),
+        (ConsultaKey.UsuariosInactivos, "Visualizar usuarios inactivos"),
+        (ConsultaKey.MarcasMes, "Control de marcas por colaborador y mes"),
+        (ConsultaKey.HorasExtra, "Horas extra (aprobadas / no aprobadas)"),
+        (ConsultaKey.Permisos, "Permisos (aprobados / no aprobados)"),
+        (ConsultaKey.Incapacidades, "Incapacidades por colaborador"),
+        (ConsultaKey.Vacaciones, "Vacaciones (aprobadas / no aprobadas)"),
+        (ConsultaKey.Liquidaciones, "Liquidaciones por colaborador"),
+        (ConsultaKey.PlanillaPeriodo, "Planilla y su detalle (por período)"),
+        (ConsultaKey.AguinaldosAno, "Aguinaldos procesados")
+    };
+
+    private ConsultaKey SelectedConsulta = ConsultaKey.UsuariosActivos;
+
+    // filtros
+    private List<ColaboradorPickDto> Colabs = new();
+    private string? SelectedColabKey;
+
+    private int AnoMarcas = DateTime.Today.Year;
+    private int MesMarcas = DateTime.Today.Month;
+    private int AnoAguinaldo = 0;
+
+    private DateTime PeriodoInicio = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime PeriodoFinal = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(1).AddDays(-1);
+
+    private string? MsgError;
+    private TableResult? Result;
+
+    // export
+    private string CsvHref = string.Empty;
+
+    // mantenimientos
+    private List<DepartamentoDto> Departamentos = new();
+    private List<PuestoDto> Puestos = new();
+    private string? MsgMant;
+    private string NuevoDepto = string.Empty;
+    private string NuevoPuesto = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Colabs = await ConsultasService.GetColaboradoresAsync();
+        await CargarMantenimientos();
+    }
+
+    private string Key(ColaboradorPickDto c) => $"{c.IdColaborador}|{c.Cedula}";
+
+    private (int colabId, long cedula)? ParseKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        var parts = key.Split('|');
+        if (parts.Length != 2) return null;
+        if (!int.TryParse(parts[0], out var id)) return null;
+        if (!long.TryParse(parts[1], out var ced)) return null;
+        return (id, ced);
+    }
+
+    private static bool RequiereColaborador(ConsultaKey k)
+        => k is ConsultaKey.MarcasMes or ConsultaKey.HorasExtra or ConsultaKey.Permisos or ConsultaKey.Incapacidades or ConsultaKey.Vacaciones or ConsultaKey.Liquidaciones;
+
+    private async Task Ejecutar()
+    {
+        MsgError = null;
+        Result = null;
+        CsvHref = string.Empty;
+
+        try
+        {
+            int? colabId = null;
+            long? cedula = null;
+
+            if (RequiereColaborador(SelectedConsulta))
+            {
+                var k = ParseKey(SelectedColabKey);
+                if (k is null)
+                {
+                    MsgError = "Debe seleccionar un colaborador.";
+                    return;
+                }
+                colabId = k.Value.colabId;
+                cedula = k.Value.cedula;
+            }
+
+            var res = await ConsultasService.EjecutarAsync(
+                SelectedConsulta,
+                colabId: colabId,
+                cedula: cedula,
+                fechaInicio: SelectedConsulta == ConsultaKey.PlanillaPeriodo ? PeriodoInicio : null,
+                fechaFinal: SelectedConsulta == ConsultaKey.PlanillaPeriodo ? PeriodoFinal : null,
+                ano: SelectedConsulta == ConsultaKey.MarcasMes ? AnoMarcas : (SelectedConsulta == ConsultaKey.AguinaldosAno ? (AnoAguinaldo <= 0 ? null : AnoAguinaldo) : null),
+                mes: SelectedConsulta == ConsultaKey.MarcasMes ? MesMarcas : null);
+
+            Result = res;
+
+            if (Result.Rows.Count > 0)
+            {
+                var csv = Result.ToCsv(',');
+                CsvHref = "data:text/csv;charset=utf-8," + Uri.EscapeDataString(csv);
+            }
+        }
+        catch (Exception ex)
+        {
+            MsgError = ex.Message;
+        }
+    }
+
+    private void Limpiar()
+    {
+        MsgError = null;
+        Result = null;
+        CsvHref = string.Empty;
+    }
+
+    private async Task CargarMantenimientos()
+    {
+        MsgMant = null;
+        Departamentos = await MantenimientosService.GetDepartamentosAsync();
+        Puestos = await MantenimientosService.GetPuestosAsync();
+        MsgMant = "Catálogos cargados.";
+    }
+
+    private async Task CrearDepto()
+    {
+        MsgMant = null;
+        var (ok, err) = await MantenimientosService.CrearDepartamentoAsync(NuevoDepto);
+        if (!ok) { MsgMant = err; return; }
+        NuevoDepto = string.Empty;
+        Departamentos = await MantenimientosService.GetDepartamentosAsync();
+        MsgMant = "Departamento creado.";
+    }
+
+    private async Task GuardarDepto(DepartamentoDto d)
+    {
+        MsgMant = null;
+        var (ok, err) = await MantenimientosService.ActualizarDepartamentoAsync(d.Id, d.Nombre);
+        MsgMant = ok ? "Departamento actualizado." : err;
+    }
+
+    private async Task EliminarDepto(int id)
+    {
+        MsgMant = null;
+        var (ok, err) = await MantenimientosService.EliminarDepartamentoAsync(id);
+        if (!ok) { MsgMant = err; return; }
+        Departamentos = await MantenimientosService.GetDepartamentosAsync();
+        MsgMant = "Departamento eliminado.";
+    }
+
+    private async Task CrearPuesto()
+    {
+        MsgMant = null;
+        var (ok, err) = await MantenimientosService.CrearPuestoAsync(NuevoPuesto);
+        if (!ok) { MsgMant = err; return; }
+        NuevoPuesto = string.Empty;
+        Puestos = await MantenimientosService.GetPuestosAsync();
+        MsgMant = "Puesto creado.";
+    }
+
+    private async Task GuardarPuesto(PuestoDto p)
+    {
+        MsgMant = null;
+        var (ok, err) = await MantenimientosService.ActualizarPuestoAsync(p.Id, p.Nombre);
+        MsgMant = ok ? "Puesto actualizado." : err;
+    }
+
+    private async Task EliminarPuesto(int id)
+    {
+        MsgMant = null;
+        var (ok, err) = await MantenimientosService.EliminarPuestoAsync(id);
+        if (!ok) { MsgMant = err; return; }
+        Puestos = await MantenimientosService.GetPuestosAsync();
+        MsgMant = "Puesto eliminado.";
+    }
+}

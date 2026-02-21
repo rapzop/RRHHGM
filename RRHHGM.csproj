@@ -22,12 +22,4 @@
 		<PackageReference Include="Swashbuckle.AspNetCore" Version="10.1.2" />
 	</ItemGroup>
 
-	<ItemGroup>
-	  <Folder Include="Components\Liquidacion\" />
-	  <Folder Include="Components\Aguinaldo\" />
-	  <Folder Include="Components\Evaluacion\" />
-	  <Folder Include="Components\Consultas\" />
-	  <Folder Include="Components\Notificaiones\" />
-	</ItemGroup>
-
 </Project>

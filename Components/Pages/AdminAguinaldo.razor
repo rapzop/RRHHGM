@@ -2,5 +2,131 @@
 @rendermode InteractiveServer
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 
+@using System.Globalization
+@using RRHHGM.Components.Aguinaldo
+@inject AguinaldoService AguinaldoService
+
 <h3>Aguinaldo</h3>
-<p>Calcular y visualizar aguinaldo por colaborador (meses trabajados, montos y total).</p>
+<p>Se calcula con la suma de salarios ordinarios y extraordinarios del <b>1 de diciembre</b> al <b>30 de noviembre</b>, dividido entre <b>12</b>.</p>
+
+<div class="card" style="padding:16px; margin-bottom:16px;">
+    <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;">
+        <div>
+            <label><b>Año (pago)</b></label><br />
+            <input type="number" min="2000" max="2100" step="1" @bind="Ano" style="width:110px;" />
+        </div>
+
+        <div>
+            <label><b>Fecha de pago</b></label><br />
+            <input type="date" @bind-value="FechaPago" @bind-value:format="yyyy-MM-dd" />
+        </div>
+
+        <label style="display:flex; gap:8px; align-items:center; user-select:none; margin-bottom:2px;">
+            <input type="checkbox" @bind="Sobrescribir" />
+            <b>Sobrescribir si ya existe</b>
+        </label>
+
+        <button class="btn" @onclick="Cargar">Cargar</button>
+        <button class="btn btn-primary" @onclick="CalcularGuardar">Calcular y guardar (masivo)</button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(MsgError))
+    {
+        <div style="margin-top:10px; color:#b00020;"><b>@MsgError</b></div>
+    }
+    @if (!string.IsNullOrWhiteSpace(MsgOk))
+    {
+        <div style="margin-top:10px; color:#1b5e20;"><b>@MsgOk</b></div>
+    }
+</div>
+
+<div class="card" style="padding:16px;">
+    @if (Rows.Count == 0)
+    {
+        <div>Sin datos. Presione <b>Cargar</b>.</div>
+    }
+    else
+    {
+        <div style="overflow:auto;">
+            <table class="nomina-table">
+                <thead>
+                    <tr>
+                        <th>ColabId</th>
+                        <th>Cédula</th>
+                        <th>Colaborador</th>
+                        <th class="center">Estado</th>
+                        <th class="num">Total devengado (1 dic - 30 nov) ₡</th>
+                        <th class="center">Meses con pago</th>
+                        <th class="num">Aguinaldo calculado ₡</th>
+                        <th class="center">Guardado</th>
+                        <th class="center">Fecha pago</th>
+                        <th class="num">Monto guardado ₡</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var x in Rows)
+                    {
+                        <tr>
+                            <td class="center">@x.ColaboradorId</td>
+                            <td class="center">@x.Cedula</td>
+                            <td>@x.NombreCompleto</td>
+                            <td class="center">@x.EstadoTexto</td>
+                            <td class="num">@N2(x.TotalDevengado)</td>
+                            <td class="center">@x.MesesConsiderados</td>
+                            <td class="num"><b>@N2(x.MontoCalculado)</b></td>
+                            <td class="center">@(x.ExisteEnBd ? "Sí" : "No")</td>
+                            <td class="center">@(x.FechaPago is null ? "-" : D(x.FechaPago.Value))</td>
+                            <td class="num">@(x.MontoGuardado is null ? "-" : N2(x.MontoGuardado.Value))</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+@code {
+    private readonly CultureInfo _cr = new("es-CR");
+
+    private int Ano = DateTime.Today.Year;
+    private DateTime FechaPago = DateTime.Today;
+    private bool Sobrescribir;
+
+    private List<AguinaldoRowDto> Rows = new();
+    private string? MsgError;
+    private string? MsgOk;
+
+    private string D(DateTime d) => d.ToString("dd/MM/yyyy", _cr);
+    private string N2(decimal v) => v.ToString("N2", _cr);
+
+    private async Task Cargar()
+    {
+        MsgError = null;
+        MsgOk = null;
+
+        try
+        {
+            Rows = await AguinaldoService.GetAguinaldoAnoAdminAsync(Ano);
+        }
+        catch (Exception ex)
+        {
+            MsgError = ex.Message;
+        }
+    }
+
+    private async Task CalcularGuardar()
+    {
+        MsgError = null;
+        MsgOk = null;
+
+        var (ok, error) = await AguinaldoService.CalcularYGuardarMasivoAsync(Ano, FechaPago, Sobrescribir);
+        if (!ok)
+        {
+            MsgError = error;
+            return;
+        }
+
+        MsgOk = "Aguinaldos procesados correctamente.";
+        Rows = await AguinaldoService.GetAguinaldoAnoAdminAsync(Ano);
+    }
+}

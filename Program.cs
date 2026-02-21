@@ -36,7 +36,21 @@ builder.Services.AddScoped<RRHHGM.Components.Vacaciones.VacacionesService>();
 builder.Services.AddScoped<RRHHGM.Components.Incapacidades.IncapacidadesService>();
 //Horas Extras
 builder.Services.AddScoped<HorasExtrasService>();
-//
+//Aguinaldo
+builder.Services.AddScoped<RRHHGM.Components.Aguinaldo.AguinaldoService>();
+//Liquidacion
+builder.Services.AddScoped<RRHHGM.Components.Liquidacion.LiquidacionService>();
+//Consultas
+builder.Services.AddScoped<RRHHGM.Components.Reportes.ConsultasReportesService>();
+//Mantenimiento
+builder.Services.AddScoped<RRHHGM.Components.Reportes.MantenimientosService>();
+//Notificaciones
+builder.Services.AddScoped<RRHHGM.Components.Notificaciones.NotificacionesService>();
+//Usuarios
+builder.Services.AddScoped<RRHHGM.Components.Usuarios.UsuariosService>();
+//Evaluacion
+builder.Services.AddScoped<RRHHGM.Components.Rendimiento.EvaluacionRendimientoService>();
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 

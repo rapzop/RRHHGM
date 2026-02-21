@@ -2,5 +2,246 @@
 @rendermode InteractiveServer
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin,Colaborador")]
 
-<h3>Notificaciones</h3>
-<p>Aquí se listarán respuestas del sistema: aprobaciones/rechazos de vacaciones, permisos, horas extra e incapacidades.</p>
+@using Microsoft.AspNetCore.Components.Authorization
+@using RRHHGM.Components.Notificaciones
+
+@inject NotificacionesService NotificacionesService
+
+<CascadingAuthenticationState>
+    <AuthorizeView>
+        <Authorized>
+            <div class="rrhh-title">Notificaciones</div>
+            <div class="rrhh-subtle">Mensajes del sistema y avisos administrativos.</div>
+
+            @if (!string.IsNullOrWhiteSpace(_error))
+            {
+                <div class="alert alert-danger">@_error</div>
+            }
+            @if (!string.IsNullOrWhiteSpace(_ok))
+            {
+                <div class="alert alert-success">@_ok</div>
+            }
+
+            <div class="rrhh-tabs">
+                <button class="rrhh-tab @(_tab == "mis" ? "active" : "")" @onclick='@(() => _tab = "mis")'>Mis notificaciones</button>
+                @if (_isAdmin)
+                {
+                    <button class="rrhh-tab @(_tab == "enviar" ? "active" : "")" @onclick='@(() => _tab = "enviar")'>Enviar (Admin)</button>
+                }
+            </div>
+
+            @if (_tab == "mis")
+            {
+                <div class="rrhh-card">
+                    <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+                        <label style="display:flex; gap:10px; align-items:center;">
+                            <input type="checkbox"
+                                   @bind="_soloNoLeidas"
+                                   @bind:after="OnSoloNoLeidasChanged" />
+                            Ver solo no leídas
+                        </label>
+
+                        <button class="btn-rrhh btn-rrhh-primary" type="button"
+                                @onclick="Recargar"
+                                disabled="@_busy">
+                            Recargar
+                        </button>
+                    </div>
+                </div>
+
+                <div class="rrhh-card">
+                    <table class="rrhh-table">
+                        <thead>
+                            <tr>
+                                <th>Fecha</th>
+                                <th>Mensaje</th>
+                                <th>Estado</th>
+                                <th style="width:160px;">Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (_list.Count == 0)
+                            {
+                                <tr><td colspan="4" class="text-muted">Sin notificaciones.</td></tr>
+                            }
+                            else
+                            {
+                                @foreach (var n in _list)
+                                {
+                                    <tr class="@(n.Leida ? "" : "notif-unread")">
+                                        <td>@n.FechaNotificacion.ToString("dd/MM/yyyy")</td>
+                                        <td>@n.DatoNotificacion</td>
+                                        <td>
+                                            <span class="notif-pill @(n.Leida ? "read" : "unread")">
+                                                @(n.Leida ? "Leída" : "No leída")
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <button class="btn-rrhh btn-rrhh-success" type="button"
+                                                    @onclick="() => MarcarLeida(n)"
+                                                    disabled="@(_busy || n.Leida)">
+                                                Marcar leída
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else if (_tab == "enviar" && _isAdmin)
+            {
+                <div class="rrhh-card">
+                    <div class="rrhh-grid">
+                        <div class="rrhh-col-6">
+                            <label class="form-label">Colaborador destino</label>
+                            <select class="form-select" @bind="_destKey">
+                                @foreach (var c in _colaboradores)
+                                {
+                                    <option value="@c.Key">@c.NombreCompleto (@c.Cedula)</option>
+                                }
+                            </select>
+                        </div>
+
+                        <div class="rrhh-col-6">
+                            <label class="form-label">Mensaje (máx. 100)</label>
+                            <input class="form-control" maxlength="100" @bind="_mensaje" />
+                            <div class="rrhh-subtle" style="margin-top:6px;">@_mensaje.Length / 100</div>
+                        </div>
+
+                        <div class="rrhh-col-12" style="display:flex; justify-content:flex-end; gap:10px;">
+                            <button class="btn-rrhh btn-rrhh-primary" type="button" @onclick="Enviar" disabled="@_busy">
+                                Enviar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </Authorized>
+
+        <NotAuthorized>
+            <div class="alert alert-warning">Debe iniciar sesión.</div>
+        </NotAuthorized>
+    </AuthorizeView>
+</CascadingAuthenticationState>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+
+    private bool _busy;
+    private string? _error;
+    private string? _ok;
+
+    private string _tab = "mis";
+    private bool _soloNoLeidas;
+
+    private List<NotificacionesService.NotificacionRowDto> _list = new();
+
+    private List<NotificacionesService.ColaboradorLookupDto> _colaboradores = new();
+    private string _destKey = "";
+    private string _mensaje = "";
+
+    private string _username = "";
+    private bool _isAdmin;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Carga catálogo para envío (solo se usa si es Admin).
+        _colaboradores = await NotificacionesService.GetColaboradoresAsync();
+        if (_colaboradores.Count > 0) _destKey = _colaboradores[0].Key;
+
+        // Obtiene usuario logueado (username + rol) y carga notificaciones automáticamente.
+        if (AuthenticationStateTask is not null)
+        {
+            var auth = await AuthenticationStateTask;
+            var user = auth.User;
+
+            _username = user.Identity?.Name ?? "";
+            _isAdmin = user.IsInRole("Admin");
+
+            if (!string.IsNullOrWhiteSpace(_username))
+                await Cargar(_username);
+        }
+    }
+
+    private async Task Recargar()
+    {
+        if (!string.IsNullOrWhiteSpace(_username))
+            await Cargar(_username);
+    }
+
+    private async Task OnSoloNoLeidasChanged()
+    {
+        if (!string.IsNullOrWhiteSpace(_username))
+            await Cargar(_username);
+    }
+
+    private async Task Cargar(string username)
+    {
+        _error = null;
+        _ok = null;
+
+        _busy = true;
+        try
+        {
+            var (ok, err, list) = await NotificacionesService.GetMisNotificacionesAsync(username, _soloNoLeidas);
+            if (!ok) _error = err;
+            _list = list;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task MarcarLeida(NotificacionesService.NotificacionRowDto n)
+    {
+        _error = null;
+        _ok = null;
+
+        _busy = true;
+        try
+        {
+            var (ok, err) = await NotificacionesService.MarcarLeidaAsync(n.IdNotificacion, n.ColaboradorId, n.Cedula);
+            if (!ok) _error = err;
+            else _ok = "Notificación marcada como leída.";
+
+            if (!string.IsNullOrWhiteSpace(_username))
+                await Cargar(_username);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Enviar()
+    {
+        _error = null;
+        _ok = null;
+
+        var parts = (_destKey ?? "").Split('|');
+        if (parts.Length != 2 || !int.TryParse(parts[0], out var colabId) || !long.TryParse(parts[1], out var cedula))
+        {
+            _error = "Debe seleccionar un colaborador válido.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var (ok, err) = await NotificacionesService.CrearAsync(colabId, cedula, _mensaje);
+            if (!ok) _error = err;
+            else
+            {
+                _ok = "Notificación enviada.";
+                _mensaje = "";
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

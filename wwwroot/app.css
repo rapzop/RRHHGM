@@ -2027,6 +2027,64 @@ a {
     }
 }
 
+/* =========================
+   Rendimiento + Notificaciones
+   ========================= */
+
+.rrhh-tabs {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 12px 0 14px;
+}
+
+.rrhh-tab {
+    border: 1px solid #d7e6f7;
+    background: #f7fbff;
+    padding: 8px 12px;
+    border-radius: 12px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+    .rrhh-tab.active {
+        background: #1976d2;
+        color: #fff;
+        border-color: #1976d2;
+    }
+
+.notif-unread {
+    background: rgba(25,118,210,.08);
+}
+
+.notif-pill {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    border: 1px solid rgba(0,0,0,.08);
+}
+
+    .notif-pill.unread {
+        background: rgba(25,118,210,.10);
+        color: #0b3b6f;
+    }
+
+    .notif-pill.read {
+        background: rgba(46,125,50,.10);
+        color: #1b5e20;
+    }
+
+.score-pill {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-weight: 900;
+    border: 1px solid rgba(0,0,0,.08);
+    background: rgba(15,23,42,.06);
+}
+
 
 
 

@@ -2,5 +2,263 @@
 @rendermode InteractiveServer
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 
+@using System.Globalization
+@using RRHHGM.Components.Liquidacion
+@inject LiquidacionService LiquidacionService
+
 <h3>Liquidación</h3>
-<p>Calcular liquidaciones con/sin goce salarial según corresponda.</p>
+<p>Calcula un estimado de liquidación (preaviso, cesantía, aguinaldo proporcional y vacaciones pendientes) y guarda el <b>monto total</b> en la BD.</p>
+
+<div class="card" style="padding:16px; margin-bottom:16px;">
+    <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;">
+        <div style="min-width:320px;">
+            <label><b>Colaborador</b></label><br />
+            <select @bind="SelectedKey" style="min-width:320px;">
+                <option value="">-- Seleccionar --</option>
+                @foreach (var c in Colabs)
+                {
+                    <option value="@Key(c)">@($"{c.IdColaborador} | {c.Cedula} | {c.NombreCompleto} ({c.EstadoTexto})")</option>
+                }
+            </select>
+        </div>
+
+        <div>
+            <label><b>Tipo liquidación</b></label><br />
+            <select @bind="TipoId" style="min-width:220px;">
+                @foreach (var t in Tipos)
+                {
+                    <option value="@t.Id">@($"{t.Id} - {t.Descripcion}")</option>
+                }
+            </select>
+        </div>
+
+        <div>
+            <label><b>Fecha liquidación</b></label><br />
+            <input type="date" @bind-value="FechaLiquidacion" @bind-value:format="yyyy-MM-dd" />
+        </div>
+
+        <div>
+            <label><b>Vacaciones pendientes (días)</b></label><br />
+            <input type="number" min="0" step="1" @bind="VacacionesDias" style="width:120px;" />
+        </div>
+
+        <label style="display:flex; gap:8px; align-items:center; user-select:none; margin-bottom:2px;">
+            <input type="checkbox" @bind="IncluyePreaviso" />
+            <b>Incluir preaviso</b>
+        </label>
+
+        <label style="display:flex; gap:8px; align-items:center; user-select:none; margin-bottom:2px;">
+            <input type="checkbox" @bind="IncluyeCesantia" />
+            <b>Incluir cesantía</b>
+        </label>
+
+        <label style="display:flex; gap:8px; align-items:center; user-select:none; margin-bottom:2px;">
+            <input type="checkbox" @bind="Sobrescribir" />
+            <b>Sobrescribir (misma fecha/tipo)</b>
+        </label>
+
+        <button class="btn btn-primary" @onclick="Calcular">Calcular</button>
+        <button class="btn" @onclick="Guardar" disabled="@(Calculo is null)">Guardar</button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(MsgError))
+    {
+        <div style="margin-top:10px; color:#b00020;"><b>@MsgError</b></div>
+    }
+    @if (!string.IsNullOrWhiteSpace(MsgOk))
+    {
+        <div style="margin-top:10px; color:#1b5e20;"><b>@MsgOk</b></div>
+    }
+</div>
+
+@if (Calculo is not null)
+{
+    <div class="card" style="padding:16px; margin-bottom:16px;">
+        <h4 style="margin-top:0;">Detalle del cálculo</h4>
+
+        <div style="display:flex; flex-wrap:wrap; gap:16px;">
+            <div style="min-width:320px;">
+                <div><b>Colaborador:</b> @Calculo.NombreCompleto (@Calculo.ColaboradorId)</div>
+                <div><b>Cédula:</b> @Calculo.Cedula</div>
+                <div><b>Fecha ingreso:</b> @D(Calculo.FechaIngreso)</div>
+                <div><b>Fecha liquidación:</b> @D(Calculo.FechaLiquidacion)</div>
+                <div><b>Tipo:</b> @Calculo.TipoDescripcion</div>
+            </div>
+
+            <div style="min-width:320px;">
+                <div><b>Promedio mensual (últimos 6 meses):</b> ₡ @N2(Calculo.PromedioMensual6m)</div>
+                <div><b>Salario diario (promedio/30):</b> ₡ @N6(Calculo.SalarioDiario)</div>
+            </div>
+        </div>
+
+        <div style="overflow:auto; margin-top:12px;">
+            <table class="nomina-table">
+                <thead>
+                    <tr>
+                        <th>Rubro</th>
+                        <th class="center">Días</th>
+                        <th class="num">Monto ₡</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>Preaviso</td>
+                        <td class="center">@Calculo.PreavisoDias</td>
+                        <td class="num">@N2(Calculo.PreavisoMonto)</td>
+                    </tr>
+                    <tr>
+                        <td>Cesantía</td>
+                        <td class="center">@N2(Calculo.CesantiaDias)</td>
+                        <td class="num">@N2(Calculo.CesantiaMonto)</td>
+                    </tr>
+                    <tr>
+                        <td>Aguinaldo proporcional</td>
+                        <td class="center">-</td>
+                        <td class="num">@N2(Calculo.AguinaldoProporcional)</td>
+                    </tr>
+                    <tr>
+                        <td>Vacaciones pendientes</td>
+                        <td class="center">@Calculo.VacacionesDias</td>
+                        <td class="num">@N2(Calculo.VacacionesMonto)</td>
+                    </tr>
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <th colspan="2" class="num">TOTAL</th>
+                        <th class="num"><b>@N2(Calculo.Total)</b></th>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+}
+
+@if (Historial.Count > 0)
+{
+    <div class="card" style="padding:16px;">
+        <h4 style="margin-top:0;">Historial (colaborador seleccionado)</h4>
+        <div style="overflow:auto;">
+            <table class="nomina-table">
+                <thead>
+                    <tr>
+                        <th>Id</th>
+                        <th class="center">Fecha</th>
+                        <th>Tipo</th>
+                        <th class="num">Monto ₡</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var h in Historial)
+                    {
+                        <tr>
+                            <td class="center">@h.IdLiquidacion</td>
+                            <td class="center">@D(h.FechaLiquidacion)</td>
+                            <td>@h.Tipo</td>
+                            <td class="num"><b>@N2(h.Monto)</b></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private readonly CultureInfo _cr = new("es-CR");
+
+    private List<ColaboradorLiteDto> Colabs = new();
+    private List<TipoLiquidacionDto> Tipos = new();
+
+    private string? SelectedKey;
+    private int TipoId;
+    private DateTime FechaLiquidacion = DateTime.Today;
+    private int VacacionesDias;
+    private bool IncluyePreaviso = true;
+    private bool IncluyeCesantia = true;
+    private bool Sobrescribir;
+
+    private LiquidacionCalculoDto? Calculo;
+    private List<LiquidacionHistDto> Historial = new();
+
+    private string? MsgError;
+    private string? MsgOk;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Tipos = await LiquidacionService.GetTiposAsync();
+        Colabs = await LiquidacionService.GetColaboradoresAsync(incluirInactivos: true);
+
+        if (Tipos.Count > 0)
+            TipoId = Tipos[0].Id;
+    }
+
+    private string Key(ColaboradorLiteDto c) => $"{c.IdColaborador}|{c.Cedula}";
+
+    private (int colabId, long cedula)? ParseKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        var parts = key.Split('|');
+        if (parts.Length != 2) return null;
+        if (!int.TryParse(parts[0], out var id)) return null;
+        if (!long.TryParse(parts[1], out var ced)) return null;
+        return (id, ced);
+    }
+
+    private string D(DateTime d) => d.ToString("dd/MM/yyyy", _cr);
+    private string N2(decimal v) => v.ToString("N2", _cr);
+    private string N6(decimal v) => v.ToString("N6", _cr);
+
+    private async Task Calcular()
+    {
+        MsgError = null;
+        MsgOk = null;
+        Calculo = null;
+
+        var k = ParseKey(SelectedKey);
+        if (k is null)
+        {
+            MsgError = "Debe seleccionar un colaborador.";
+            return;
+        }
+
+        var (ok, error, dto) = await LiquidacionService.CalcularAsync(
+            k.Value.colabId,
+            k.Value.cedula,
+            TipoId,
+            FechaLiquidacion,
+            VacacionesDias,
+            IncluyePreaviso,
+            IncluyeCesantia);
+
+        if (!ok)
+        {
+            MsgError = error;
+            return;
+        }
+
+        Calculo = dto;
+        Historial = await LiquidacionService.GetHistorialAsync(k.Value.colabId, k.Value.cedula);
+    }
+
+    private async Task Guardar()
+    {
+        MsgError = null;
+        MsgOk = null;
+
+        if (Calculo is null)
+        {
+            MsgError = "Primero debe calcular.";
+            return;
+        }
+
+        var (ok, error) = await LiquidacionService.GuardarAsync(Calculo, Sobrescribir);
+        if (!ok)
+        {
+            MsgError = error;
+            return;
+        }
+
+        MsgOk = "Liquidación guardada correctamente.";
+        Historial = await LiquidacionService.GetHistorialAsync(Calculo.ColaboradorId, Calculo.Cedula);
+    }
+}
