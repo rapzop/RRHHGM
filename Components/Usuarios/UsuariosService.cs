@@ -48,8 +48,14 @@ namespace RRHHGM.Components.Usuarios
         public string TelefonoEmergencia { get; set; } = string.Empty;
         public int TipoTelefonoId { get; set; }
 
-        // Dirección
+        // Dirección (modo nuevo: nombres)
+        public string ProvinciaNombre { get; set; } = string.Empty;
+        public string CantonNombre { get; set; } = string.Empty;
+        public string DistritoNombre { get; set; } = string.Empty;
+
+        // Dirección (modo anterior: por id, se deja por compatibilidad)
         public int DistritoId { get; set; }
+
         public string DireccionExacta { get; set; } = string.Empty;
 
         // Colaborador
@@ -83,13 +89,16 @@ namespace RRHHGM.Components.Usuarios
         // Catálogos
         // =========================
         public Task<List<IdNombreDto>> GetDepartamentosAsync() => GetIdNombreAsync(
-            "SELECT idDepartamento, NombreDepartamento FROM rrhh.departamento ORDER BY idDepartamento;", "idDepartamento", "NombreDepartamento");
+            "SELECT idDepartamento, NombreDepartamento FROM rrhh.departamento ORDER BY idDepartamento;",
+            "idDepartamento", "NombreDepartamento");
 
         public Task<List<IdNombreDto>> GetPuestosAsync() => GetIdNombreAsync(
-            "SELECT idPuesto, nombrePuesto FROM rrhh.puesto ORDER BY idPuesto;", "idPuesto", "nombrePuesto");
+            "SELECT idPuesto, nombrePuesto FROM rrhh.puesto ORDER BY idPuesto;",
+            "idPuesto", "nombrePuesto");
 
         public Task<List<IdNombreDto>> GetRolesAsync() => GetIdNombreAsync(
-            "SELECT idrolcolaborador, nombreRol FROM rrhh.rol ORDER BY idrolcolaborador;", "idrolcolaborador", "nombreRol");
+            "SELECT idrolcolaborador, nombreRol FROM rrhh.rol ORDER BY idrolcolaborador;",
+            "idrolcolaborador", "nombreRol");
 
         public Task<List<IdNombreDto>> GetTiposCorreoAsync() => GetIdNombreAsync(
             "SELECT idTiposCorreoElectronico, nombreTiposCorreo FROM rrhh.tiposcorreoelectronico ORDER BY idTiposCorreoElectronico;",
@@ -126,7 +135,12 @@ namespace RRHHGM.Components.Usuarios
             await using var con = new SqlConnection(_cs);
             await con.OpenAsync();
 
-            const string sql = "SELECT idCanton, NombreCantoncol, Provincia_idProvincia FROM rrhh.canton WHERE Provincia_idProvincia = @pid ORDER BY idCanton;";
+            const string sql = @"
+SELECT idCanton, NombreCantoncol, Provincia_idProvincia
+FROM rrhh.canton
+WHERE Provincia_idProvincia = @pid
+ORDER BY idCanton;";
+
             await using var cmd = new SqlCommand(sql, con);
             cmd.Parameters.AddWithValue("@pid", provinciaId);
             await using var rd = await cmd.ExecuteReaderAsync();
@@ -150,7 +164,12 @@ namespace RRHHGM.Components.Usuarios
             await using var con = new SqlConnection(_cs);
             await con.OpenAsync();
 
-            const string sql = "SELECT isDistrito, NombreDistrito, Canton_idCanton FROM rrhh.distrito WHERE Canton_idCanton = @cid ORDER BY isDistrito;";
+            const string sql = @"
+SELECT isDistrito, NombreDistrito, Canton_idCanton
+FROM rrhh.distrito
+WHERE Canton_idCanton = @cid
+ORDER BY isDistrito;";
+
             await using var cmd = new SqlCommand(sql, con);
             cmd.Parameters.AddWithValue("@cid", cantonId);
             await using var rd = await cmd.ExecuteReaderAsync();
@@ -211,12 +230,21 @@ namespace RRHHGM.Components.Usuarios
                 if (await ExisteUsuarioAsync(con, (SqlTransaction)tx, dto.NombreUsuario))
                     return (false, "Ese nombre de usuario ya existe.", null);
 
-                // 2) ids (no identity)
+                // 2) Resolver/crear localización (Provincia/Cantón/Distrito) -> devuelve idDistrito
+                var distritoId = dto.DistritoId;
+                if (distritoId <= 0)
+                {
+                    var provId = await GetOrCreateProvinciaAsync(con, (SqlTransaction)tx, dto.ProvinciaNombre);
+                    var cantonId = await GetOrCreateCantonAsync(con, (SqlTransaction)tx, provId, dto.CantonNombre);
+                    distritoId = await GetOrCreateDistritoAsync(con, (SqlTransaction)tx, cantonId, dto.DistritoNombre);
+                }
+
+                // 3) ids (no identity)
                 var idColab = await NextIdAsync(con, (SqlTransaction)tx, "rrhh.colaborador", "idColaborador");
                 var idUsuario = await NextIdAsync(con, (SqlTransaction)tx, "rrhh.usuario", "idusuario");
                 var idDireccion = await NextIdAsync(con, (SqlTransaction)tx, "rrhh.direccion", "idDireccion");
 
-                // 3) Insert persona
+                // 4) Insert persona
                 const string insPersona = @"
 INSERT INTO rrhh.persona (Cedula, Nombre, Apellido1, Apellido2, FechaNacimiento)
 VALUES (@cedula, @nombre, @a1, @a2, @fnac);";
@@ -231,7 +259,7 @@ VALUES (@cedula, @nombre, @a1, @a2, @fnac);";
                     await cmd.ExecuteNonQueryAsync();
                 }
 
-                // 4) Insert colaborador
+                // 5) Insert colaborador
                 const string insColab = @"
 INSERT INTO rrhh.colaborador
 (FechaIngreso, SalarioBase, Estado, idColaborador, Puesto_idPuesto, Departamento_idDepartamento, Persona_Cedula1)
@@ -250,7 +278,7 @@ VALUES
                     await cmd.ExecuteNonQueryAsync();
                 }
 
-                // 5) Insert usuario
+                // 6) Insert usuario
                 const string insUsuario = @"
 INSERT INTO rrhh.usuario
 (idusuario, NombreUsuario, Contrasena, Rol_idrolcolaborador, Colaborador_idColaborador1, Colaborador_Persona_Cedula1)
@@ -268,7 +296,7 @@ VALUES
                     await cmd.ExecuteNonQueryAsync();
                 }
 
-                // 6) Insert correo
+                // 7) Insert correo
                 const string insCorreo = @"
 INSERT INTO rrhh.correo_electronico
 (CorreoElectronico, TiposCorreoElectronico_idTiposCorreoElectronico, Persona_Cedula)
@@ -283,7 +311,7 @@ VALUES
                     await cmd.ExecuteNonQueryAsync();
                 }
 
-                // 7) Insert teléfono
+                // 8) Insert teléfono
                 const string insTel = @"
 INSERT INTO rrhh.telefono
 (NumeroTelefono, Telefono_Emergencia, TiposTelefono_idTiposTelefono, Persona_Cedula)
@@ -299,7 +327,7 @@ VALUES
                     await cmd.ExecuteNonQueryAsync();
                 }
 
-                // 8) Insert dirección
+                // 9) Insert dirección
                 const string insDir = @"
 INSERT INTO rrhh.direccion
 (idDireccion, Direccion, Distrito_isDistrito, Persona_Cedula)
@@ -310,7 +338,7 @@ VALUES
                 {
                     cmd.Parameters.AddWithValue("@id", idDireccion);
                     cmd.Parameters.AddWithValue("@dir", dto.DireccionExacta.Trim());
-                    cmd.Parameters.AddWithValue("@dist", dto.DistritoId);
+                    cmd.Parameters.AddWithValue("@dist", distritoId);
                     cmd.Parameters.AddWithValue("@cedula", dto.Cedula);
                     await cmd.ExecuteNonQueryAsync();
                 }
@@ -377,7 +405,6 @@ VALUES
             {
                 for (var d = desde; d <= hasta; d = d.AddDays(1))
                 {
-                    // Solo L-V (opcional) -> aquí se incluye TODO para hacerlo simple.
                     const string upd = @"
 UPDATE rrhh.horario
 SET HoraEntrada = @he, HoraSalida = @hs, HorasTotales = @ht
@@ -434,11 +461,11 @@ VALUES
             if (string.IsNullOrWhiteSpace(dto.Apellido1)) return (false, "Apellido 1 es requerido.");
             if (string.IsNullOrWhiteSpace(dto.Apellido2)) return (false, "Apellido 2 es requerido.");
 
-            // Mayor de edad
+            // Mayor de edad (>= 18)
             var hoy = DateTime.Today;
             var mayorEdad = hoy.AddYears(-18);
             if (dto.FechaNacimiento.Date > mayorEdad)
-                return (false, "La fecha de nacimiento indica que la persona no es mayor de edad (>= 18).");
+                return (false, "No se puede registrar: la persona es menor de edad (debe tener 18 años o más).");
 
             if (dto.SalarioMensual <= 0m)
                 return (false, "El salario mensual debe ser mayor a 0.");
@@ -453,12 +480,12 @@ VALUES
             if (string.IsNullOrWhiteSpace(dto.Contrasena)) return (false, "Contraseña requerida.");
             if (dto.RolId <= 0) return (false, "Debe seleccionar un rol.");
 
-            // Username: si parece correo, validar formato simple. Si no es correo, NO permitir números (según pruebas).
+            // Usuario: si parece correo, validar formato. Si no es correo, no permitir números.
             var u = dto.NombreUsuario.Trim();
             if (u.Contains('@'))
             {
-                var okEmail = new EmailAddressAttribute().IsValid(u);
-                if (!okEmail) return (false, "Si el usuario es un correo, debe tener formato válido (incluyendo @). ");
+                var okEmailUser = new EmailAddressAttribute().IsValid(u);
+                if (!okEmailUser) return (false, "Si el usuario es un correo, debe tener formato válido (incluyendo @).");
             }
             else
             {
@@ -467,20 +494,31 @@ VALUES
                     return (false, "El nombre de usuario solo puede tener letras y . _ -");
             }
 
-            // Contacto
+            // Correo
             if (string.IsNullOrWhiteSpace(dto.Correo)) return (false, "Correo requerido.");
-            if (!new EmailAddressAttribute().IsValid(dto.Correo.Trim())) return (false, "Correo inválido.");
+            var correo = dto.Correo.Trim();
+            if (!correo.Contains('@')) return (false, "El correo electrónico debe incluir el símbolo @.");
+            if (!new EmailAddressAttribute().IsValid(correo)) return (false, "Correo inválido.");
             if (dto.TipoCorreoId <= 0) return (false, "Debe seleccionar un tipo de correo.");
 
             if (string.IsNullOrWhiteSpace(dto.Telefono)) return (false, "Teléfono requerido.");
             if (string.IsNullOrWhiteSpace(dto.TelefonoEmergencia)) return (false, "Teléfono de emergencia requerido.");
             if (dto.TipoTelefonoId <= 0) return (false, "Debe seleccionar un tipo de teléfono.");
 
-            if (dto.DistritoId <= 0) return (false, "Debe seleccionar un distrito.");
+            // Dirección (nuevo modo por nombres)
+            if (dto.DistritoId <= 0)
+            {
+                if (string.IsNullOrWhiteSpace(dto.ProvinciaNombre)) return (false, "Provincia requerida.");
+                if (string.IsNullOrWhiteSpace(dto.CantonNombre)) return (false, "Cantón requerido.");
+                if (string.IsNullOrWhiteSpace(dto.DistritoNombre)) return (false, "Distrito requerido.");
+            }
+
             if (string.IsNullOrWhiteSpace(dto.DireccionExacta)) return (false, "Dirección exacta requerida.");
 
             return (true, null);
         }
+
+        private static string Norm(string s) => (s ?? string.Empty).Trim();
 
         private static async Task<bool> ExistePersonaAsync(SqlConnection con, SqlTransaction tx, long cedula)
         {
@@ -503,6 +541,112 @@ VALUES
             var sql = $"SELECT ISNULL(MAX({col}), 0) FROM {table};";
             await using var cmd = new SqlCommand(sql, con, tx);
             return Convert.ToInt32(await cmd.ExecuteScalarAsync()) + 1;
+        }
+
+        // =========================
+        // GetOrCreate Localidades
+        // =========================
+        private static async Task<int> GetOrCreateProvinciaAsync(SqlConnection con, SqlTransaction tx, string provinciaNombre)
+        {
+            var nombre = Norm(provinciaNombre);
+            const string sel = @"
+SELECT TOP(1) idProvincia
+FROM rrhh.provincia
+WHERE UPPER(LTRIM(RTRIM(nombreProvincia))) = UPPER(@n);";
+
+            await using (var cmd = new SqlCommand(sel, con, tx))
+            {
+                cmd.Parameters.Add("@n", SqlDbType.VarChar, 50).Value = nombre;
+                var obj = await cmd.ExecuteScalarAsync();
+                if (obj is not null && obj != DBNull.Value)
+                    return Convert.ToInt32(obj);
+            }
+
+            var newId = await NextIdAsync(con, tx, "rrhh.provincia", "idProvincia");
+
+            const string ins = "INSERT INTO rrhh.provincia (idProvincia, nombreProvincia) VALUES (@id, @n);";
+            await using (var cmd = new SqlCommand(ins, con, tx))
+            {
+                cmd.Parameters.Add("@id", SqlDbType.Int).Value = newId;
+                cmd.Parameters.Add("@n", SqlDbType.VarChar, 50).Value = nombre;
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            return newId;
+        }
+
+        private static async Task<int> GetOrCreateCantonAsync(SqlConnection con, SqlTransaction tx, int provinciaId, string cantonNombre)
+        {
+            var nombre = Norm(cantonNombre);
+
+            const string sel = @"
+SELECT TOP(1) idCanton
+FROM rrhh.canton
+WHERE Provincia_idProvincia = @pid
+  AND UPPER(LTRIM(RTRIM(NombreCantoncol))) = UPPER(@n);";
+
+            await using (var cmd = new SqlCommand(sel, con, tx))
+            {
+                cmd.Parameters.Add("@pid", SqlDbType.Int).Value = provinciaId;
+                cmd.Parameters.Add("@n", SqlDbType.VarChar, 80).Value = nombre;
+
+                var obj = await cmd.ExecuteScalarAsync();
+                if (obj is not null && obj != DBNull.Value)
+                    return Convert.ToInt32(obj);
+            }
+
+            var newId = await NextIdAsync(con, tx, "rrhh.canton", "idCanton");
+
+            const string ins = @"
+INSERT INTO rrhh.canton (idCanton, NombreCantoncol, Provincia_idProvincia)
+VALUES (@id, @n, @pid);";
+
+            await using (var cmd = new SqlCommand(ins, con, tx))
+            {
+                cmd.Parameters.Add("@id", SqlDbType.Int).Value = newId;
+                cmd.Parameters.Add("@n", SqlDbType.VarChar, 80).Value = nombre;
+                cmd.Parameters.Add("@pid", SqlDbType.Int).Value = provinciaId;
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            return newId;
+        }
+
+        private static async Task<int> GetOrCreateDistritoAsync(SqlConnection con, SqlTransaction tx, int cantonId, string distritoNombre)
+        {
+            var nombre = Norm(distritoNombre);
+
+            const string sel = @"
+SELECT TOP(1) isDistrito
+FROM rrhh.distrito
+WHERE Canton_idCanton = @cid
+  AND UPPER(LTRIM(RTRIM(NombreDistrito))) = UPPER(@n);";
+
+            await using (var cmd = new SqlCommand(sel, con, tx))
+            {
+                cmd.Parameters.Add("@cid", SqlDbType.Int).Value = cantonId;
+                cmd.Parameters.Add("@n", SqlDbType.VarChar, 80).Value = nombre;
+
+                var obj = await cmd.ExecuteScalarAsync();
+                if (obj is not null && obj != DBNull.Value)
+                    return Convert.ToInt32(obj);
+            }
+
+            var newId = await NextIdAsync(con, tx, "rrhh.distrito", "isDistrito");
+
+            const string ins = @"
+INSERT INTO rrhh.distrito (isDistrito, NombreDistrito, Canton_idCanton)
+VALUES (@id, @n, @cid);";
+
+            await using (var cmd = new SqlCommand(ins, con, tx))
+            {
+                cmd.Parameters.Add("@id", SqlDbType.Int).Value = newId;
+                cmd.Parameters.Add("@n", SqlDbType.VarChar, 80).Value = nombre;
+                cmd.Parameters.Add("@cid", SqlDbType.Int).Value = cantonId;
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            return newId;
         }
     }
 }

@@ -155,7 +155,7 @@ SELECT
     he.HorasOtorgadas,
     he.MontoHoraExtra,
     he.Estado
-FROM rrhh.horesextra he
+FROM rrhh.horesextras he
 WHERE he.Colaborador_idColaborador = @colabId
   AND he.Colaborador_Persona_Cedula1 = @cedula
 ORDER BY he.FechaSolicitud DESC;",

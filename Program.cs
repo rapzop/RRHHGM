@@ -50,6 +50,10 @@ builder.Services.AddScoped<RRHHGM.Components.Notificaciones.NotificacionesServic
 builder.Services.AddScoped<RRHHGM.Components.Usuarios.UsuariosService>();
 //Evaluacion
 builder.Services.AddScoped<RRHHGM.Components.Rendimiento.EvaluacionRendimientoService>();
+//Bitácora
+builder.Services.AddScoped<RRHHGM.Components.Bitacora.BitacoraService>();
+//Editor genérico de tablas
+builder.Services.AddScoped<RRHHGM.Components.AdminTools.TablaEditorService>();
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();

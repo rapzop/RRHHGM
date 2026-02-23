@@ -1,0 +1,136 @@
+﻿@page "/admin/bitacora"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+
+@using RRHHGM.Components.Bitacora
+
+@inject BitacoraService BitacoraService
+
+<h3>Bitácora</h3>
+<p style="opacity:.85; margin-top:0;">Se visualizan las acciones registradas en <b>rrhh.bitacora</b>.</p>
+
+@if (!string.IsNullOrWhiteSpace(_msgError))
+{
+    <div class="alert alert-danger">@_msgError</div>
+}
+
+<div class="card" style="padding:14px; margin-bottom:14px;">
+    <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
+        <div>
+            <label><b>Desde</b></label><br />
+            <input type="date" class="form-control" style="width:180px;" @bind-value="_desde" @bind-value:format="yyyy-MM-dd" />
+        </div>
+        <div>
+            <label><b>Hasta</b></label><br />
+            <input type="date" class="form-control" style="width:180px;" @bind-value="_hasta" @bind-value:format="yyyy-MM-dd" />
+        </div>
+        <div>
+            <label><b>Acción</b></label><br />
+            <select class="form-select" style="width:180px;" @bind="_accion">
+                <option value="">(Todas)</option>
+                <option value="LOGIN">LOGIN</option>
+                <option value="INSERT">INSERT</option>
+                <option value="UPDATE">UPDATE</option>
+                <option value="DELETE">DELETE</option>
+                <option value="INFO">INFO</option>
+            </select>
+        </div>
+        <div>
+            <label><b>Usuario</b></label><br />
+            <input class="form-control" style="width:220px;" @bind="_usuario" placeholder="NombreUsuario" />
+        </div>
+        <div>
+            <label><b>Top</b></label><br />
+            <select class="form-select" style="width:120px;" @bind="_top">
+                <option value="50">50</option>
+                <option value="200">200</option>
+                <option value="500">500</option>
+                <option value="1000">1000</option>
+            </select>
+        </div>
+
+        <button class="btn btn-primary" @onclick="Buscar">Buscar</button>
+        <button class="btn" @onclick="Limpiar">Limpiar</button>
+    </div>
+</div>
+
+<div style="overflow:auto;">
+    <table class="nomina-table">
+        <thead>
+            <tr>
+                <th class="center">Id</th>
+                <th>Fecha</th>
+                <th>Acción</th>
+                <th>Descripción</th>
+                <th>Usuario</th>
+                <th class="center">UsuarioId</th>
+                <th class="center">ColabId</th>
+                <th>Cédula</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_rows.Count == 0)
+            {
+                <tr><td colspan="8" class="text-muted">Sin registros.</td></tr>
+            }
+            else
+            {
+                @foreach (var r in _rows)
+                {
+                    <tr>
+                        <td class="center">@r.IdBitacora</td>
+                        <td>@r.Fecha.ToString("dd/MM/yyyy")</td>
+                        <td><b>@r.Accion</b></td>
+                        <td style="min-width:380px;">@r.Descripcion</td>
+                        <td>@r.NombreUsuario</td>
+                        <td class="center">@r.UsuarioId</td>
+                        <td class="center">@r.ColaboradorId</td>
+                        <td>@r.Cedula</td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private string? _msgError;
+
+    private DateTime? _desde = DateTime.Today.AddDays(-30);
+    private DateTime? _hasta = DateTime.Today;
+    private string _accion = string.Empty;
+    private string _usuario = string.Empty;
+    private int _top = 200;
+
+    private List<BitacoraService.BitacoraRowDto> _rows = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Buscar();
+    }
+
+    private async Task Buscar()
+    {
+        _msgError = null;
+        try
+        {
+            _rows = await BitacoraService.BuscarAsync(_desde, _hasta, _accion, _usuario, _top);
+        }
+        catch (Exception ex)
+        {
+            _msgError = ex.Message;
+            _rows = new();
+        }
+    }
+
+    private void Limpiar()
+    {
+        _msgError = null;
+        _accion = string.Empty;
+        _usuario = string.Empty;
+        _desde = DateTime.Today.AddDays(-30);
+        _hasta = DateTime.Today;
+        _top = 200;
+        _rows = new();
+    }
+}

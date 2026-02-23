@@ -124,6 +124,11 @@ namespace RRHHGM.Components.Reportes
                 await cmd.ExecuteNonQueryAsync();
                 return (true, null);
             }
+            catch (SqlException ex) when (ex.Number == 547)
+            {
+                // Se informa de forma amigable cuando existe FK (por ejemplo, colaboradores asociados al departamento).
+                return (false, "No se puede eliminar el departamento: existen registros relacionados (FK).\nPrimero se deben reasignar o eliminar los registros dependientes.");
+            }
             catch (Exception ex)
             {
                 // Si hay FK (colaboradores) puede fallar
@@ -226,6 +231,11 @@ namespace RRHHGM.Components.Reportes
             {
                 await cmd.ExecuteNonQueryAsync();
                 return (true, null);
+            }
+            catch (SqlException ex) when (ex.Number == 547)
+            {
+                // Se informa de forma amigable cuando existe FK (por ejemplo, colaboradores asociados al puesto).
+                return (false, "No se puede eliminar el puesto: existen colaboradores u otros registros relacionados (FK).\nPrimero se deben reasignar o eliminar los registros dependientes.");
             }
             catch (Exception ex)
             {

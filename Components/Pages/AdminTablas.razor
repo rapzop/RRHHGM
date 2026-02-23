@@ -1,0 +1,374 @@
+﻿@page "/admin/tablas"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.JSInterop
+@using RRHHGM.Components.AdminTools
+@using RRHHGM.Components.Reportes
+
+@inject TablaEditorService TablaEditorService
+@inject IJSRuntime JS
+
+<h3>Administrador de Tablas</h3>
+<p style="opacity:.85; margin-top:0;">Permite ver, editar y eliminar registros de las tablas del esquema <b>rrhh</b>. Cada cambio se registra en <b>Bitácora</b>.</p>
+
+@if (!string.IsNullOrWhiteSpace(_msgError))
+{
+    <div class="alert alert-danger">@_msgError</div>
+}
+@if (!string.IsNullOrWhiteSpace(_msgOk))
+{
+    <div class="alert alert-success">@_msgOk</div>
+}
+
+<div class="card" style="padding:14px; margin-bottom:14px;">
+    <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
+        <div>
+            <label><b>Tabla</b></label><br />
+            <select class="form-select" style="min-width:320px;" @bind="_tableKey" @bind:after="OnTableChanged">
+                @foreach (var t in _tables)
+                {
+                    <option value="@t.Display">@t.Display</option>
+                }
+            </select>
+        </div>
+
+        <div>
+            <label><b>Registros por página</b></label><br />
+            <select class="form-select" style="width:160px;" @bind="_take" @bind:after="Reload">
+                <option value="10">10</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+            </select>
+        </div>
+
+        <button class="btn btn-primary" @onclick="Reload">Recargar</button>
+
+        <div style="margin-left:auto; display:flex; gap:8px;">
+            <button class="btn" @onclick="Prev" disabled="@(_skip == 0)">Anterior</button>
+            <button class="btn" @onclick="Next" disabled="@(!_hasMore)">Siguiente</button>
+        </div>
+    </div>
+
+    @if (_data is not null && _data.PrimaryKeyColumns.Count == 0)
+    {
+        <div style="margin-top:10px; color:#b00020;"><b>La tabla no tiene llave primaria:</b> se muestra en modo lectura.</div>
+    }
+
+    @if (_data is not null && _data.Table.Name.Equals("bitacora", StringComparison.OrdinalIgnoreCase))
+    {
+        <div style="margin-top:10px; color:#b00020;"><b>rrhh.bitacora es de solo lectura</b> (no se permite editar ni eliminar).</div>
+    }
+</div>
+
+@if (_data is null)
+{
+    <div class="text-muted">Seleccione una tabla y presione Recargar.</div>
+}
+else
+{
+    <div style="overflow:auto;">
+        <table class="nomina-table">
+            <thead>
+                <tr>
+                    @foreach (var c in _data.Columns)
+                    {
+                        <th>@c.Name</th>
+                    }
+                    <th style="min-width:170px;" class="center">Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (_rows.Count == 0)
+                {
+                    <tr><td colspan="@(_data.Columns.Count + 1)" class="text-muted">Sin datos.</td></tr>
+                }
+                else
+                {
+                    @for (var i = 0; i < _rows.Count; i++)
+                    {
+                        var r = _rows[i];
+                        <tr>
+                            @foreach (var c in _data.Columns)
+                            {
+                                <td>
+                                    @RenderCell(i, c)
+                                </td>
+                            }
+                            <td class="center">
+                                <button class="btn" @onclick="(() => GuardarFila(i))" disabled="@(!_canEdit || !_rows[i].HasChanges)">Guardar</button>
+                                <button class="btn" @onclick="(() => EliminarFila(i))" disabled="@(!_canDelete)">Eliminar</button>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+
+    private string _username = string.Empty;
+
+    private List<TablaEditorService.DbTableDto> _tables = new();
+    private string _tableKey = "rrhh.colaborador";
+
+    private int _skip = 0;
+    private int _take = 25;
+    private bool _hasMore;
+
+    private TablaEditorService.TableDataResult? _data;
+    private List<RowVm> _rows = new();
+
+    private bool _canEdit;
+    private bool _canDelete;
+
+    private string? _msgError;
+    private string? _msgOk;
+
+    private sealed class RowVm
+    {
+        public Dictionary<string, object?> Values { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string?> Edits { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool HasChanges { get; set; }
+
+        public Dictionary<string, object?> BuildKey(List<string> pkCols)
+        {
+            var key = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in pkCols)
+            {
+                Values.TryGetValue(c, out var v);
+                key[c] = v;
+            }
+            return key;
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthenticationStateTask is not null)
+        {
+            var auth = await AuthenticationStateTask;
+            _username = auth.User.Identity?.Name ?? string.Empty;
+        }
+
+        _tables = await TablaEditorService.GetTablesAsync();
+        if (_tables.Count > 0)
+        {
+            // Se selecciona por defecto la primera tabla que no sea bitácora.
+            var first = _tables.FirstOrDefault(t => !t.Name.Equals("bitacora", StringComparison.OrdinalIgnoreCase)) ?? _tables[0];
+            _tableKey = first.Display;
+            await Reload();
+        }
+    }
+
+    private async Task OnTableChanged()
+    {
+        _skip = 0;
+        await Reload();
+    }
+
+    private (string schema, string table) ParseTableKey()
+    {
+        var parts = (_tableKey ?? "").Split('.', 2);
+        if (parts.Length == 2) return (parts[0], parts[1]);
+        return ("rrhh", _tableKey ?? "");
+    }
+
+    private async Task Reload()
+    {
+        _msgError = null;
+        _msgOk = null;
+
+        var (schema, table) = ParseTableKey();
+
+        try
+        {
+            // Se carga una página y se pide una fila extra para detectar si existe siguiente página.
+            var page = await TablaEditorService.GetTableDataAsync(schema, table, _skip, _take + 1);
+
+            _hasMore = page.Rows.Count > _take;
+            if (_hasMore)
+                page.Rows = page.Rows.Take(_take).ToList();
+
+            _data = page;
+            _rows = page.Rows.Select(r => new RowVm { Values = r }).ToList();
+
+            var hasPk = _data.PrimaryKeyColumns.Count > 0;
+            var isBitacora = _data.Table.Name.Equals("bitacora", StringComparison.OrdinalIgnoreCase);
+
+            _canEdit = hasPk && !isBitacora;
+            _canDelete = hasPk && !isBitacora;
+        }
+        catch (Exception ex)
+        {
+            _data = null;
+            _rows = new();
+            _msgError = ex.Message;
+        }
+    }
+
+    private async Task Prev()
+    {
+        _skip = Math.Max(0, _skip - _take);
+        await Reload();
+    }
+
+    private async Task Next()
+    {
+        if (!_hasMore) return;
+        _skip += _take;
+        await Reload();
+    }
+
+    private RenderFragment RenderCell(int rowIndex, TablaEditorService.DbColumnDto col) => builder =>
+    {
+        if (_data is null) return;
+
+        var row = _rows[rowIndex];
+        row.Values.TryGetValue(col.Name, out var raw);
+
+        // PK, identity, computed, rowversion y binary se muestran en solo lectura.
+        if (!col.IsEditable)
+        {
+            builder.AddContent(0, TableResultHelpers.ToText(raw));
+            return;
+        }
+
+        // Si no se permite editar por tabla/sin PK, se muestra texto.
+        if (!_canEdit)
+        {
+            builder.AddContent(1, TableResultHelpers.ToText(raw));
+            return;
+        }
+
+        // Se utiliza el valor editado si existe.
+        var current = row.Edits.TryGetValue(col.Name, out var edited)
+            ? edited
+            : ToInputValue(col, raw);
+
+        // Checkbox para BIT.
+        if (col.DataType.Equals("bit", StringComparison.OrdinalIgnoreCase))
+        {
+            var checkedVal = current is "1" or "true" or "True" or "TRUE";
+            builder.OpenElement(2, "input");
+            builder.AddAttribute(3, "type", "checkbox");
+            builder.AddAttribute(4, "checked", checkedVal);
+            builder.AddAttribute(5, "onchange", EventCallback.Factory.Create<ChangeEventArgs>(this, e =>
+            {
+                var v = e.Value is bool b && b ? "1" : "0";
+                SetEdit(rowIndex, col.Name, v);
+            }));
+            builder.CloseElement();
+            return;
+        }
+
+        // Input date / time cuando aplica.
+        var inputType = col.DataType.ToLowerInvariant() switch
+        {
+            "date" => "date",
+            "datetime" => "date",
+            "datetime2" => "date",
+            "smalldatetime" => "date",
+            "time" => "time",
+            "int" or "bigint" or "smallint" or "tinyint" or "decimal" or "numeric" or "money" or "smallmoney" or "float" or "real" => "text",
+            _ => "text"
+        };
+
+        builder.OpenElement(10, "input");
+        builder.AddAttribute(11, "class", "form-control");
+        builder.AddAttribute(12, "style", "min-width:160px;");
+        builder.AddAttribute(13, "type", inputType);
+        builder.AddAttribute(14, "value", current ?? string.Empty);
+        builder.AddAttribute(15, "oninput", EventCallback.Factory.Create<ChangeEventArgs>(this, e =>
+        {
+            SetEdit(rowIndex, col.Name, e.Value?.ToString());
+        }));
+        builder.CloseElement();
+    };
+
+    private static string? ToInputValue(TablaEditorService.DbColumnDto col, object? raw)
+    {
+        if (raw is null || raw is DBNull) return string.Empty;
+
+        if (col.DataType.Equals("date", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("datetime", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("datetime2", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("smalldatetime", StringComparison.OrdinalIgnoreCase))
+        {
+            if (raw is DateTime dt) return dt.ToString("yyyy-MM-dd");
+        }
+
+        if (col.DataType.Equals("time", StringComparison.OrdinalIgnoreCase))
+        {
+            if (raw is TimeSpan ts) return ts.ToString(@"hh\:mm");
+        }
+
+        if (raw is byte[] b && b.Length > 0)
+            return ((char)b[0]).ToString();
+
+        return raw.ToString();
+    }
+
+    private void SetEdit(int rowIndex, string colName, string? value)
+    {
+        var r = _rows[rowIndex];
+        r.Edits[colName] = value;
+        r.HasChanges = true;
+        StateHasChanged();
+    }
+
+    private async Task GuardarFila(int rowIndex)
+    {
+        _msgError = null;
+        _msgOk = null;
+
+        if (_data is null) return;
+        if (_data.PrimaryKeyColumns.Count == 0) { _msgError = "La tabla no tiene PK."; return; }
+
+        var (schema, table) = ParseTableKey();
+        var r = _rows[rowIndex];
+        var key = r.BuildKey(_data.PrimaryKeyColumns);
+
+        var (ok, err) = await TablaEditorService.UpdateRowAsync(_username, schema, table, key, r.Edits);
+        if (!ok)
+        {
+            _msgError = err;
+            return;
+        }
+
+        _msgOk = "Registro actualizado.";
+        await Reload();
+    }
+
+    private async Task EliminarFila(int rowIndex)
+    {
+        _msgError = null;
+        _msgOk = null;
+
+        if (_data is null) return;
+        if (_data.PrimaryKeyColumns.Count == 0) { _msgError = "La tabla no tiene PK."; return; }
+
+        var (schema, table) = ParseTableKey();
+        var r = _rows[rowIndex];
+        var key = r.BuildKey(_data.PrimaryKeyColumns);
+
+        var keyText = string.Join(", ", _data.PrimaryKeyColumns.Select(c => $"{c}={TableResultHelpers.ToText(key[c])}"));
+        var confirm = await JS.InvokeAsync<bool>("confirm", $"¿Eliminar permanentemente este registro de {schema}.{table}?\n{keyText}");
+        if (!confirm) return;
+
+        var (ok, err) = await TablaEditorService.DeleteRowAsync(_username, schema, table, key);
+        if (!ok)
+        {
+            _msgError = err;
+            return;
+        }
+
+        _msgOk = "Registro eliminado.";
+        await Reload();
+    }
+}
