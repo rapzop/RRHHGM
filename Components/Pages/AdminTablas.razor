@@ -89,17 +89,23 @@ else
                 {
                     @for (var i = 0; i < _rows.Count; i++)
                     {
+                        // Evita bug de cierre (closure) del índice en lambdas: usar variable local.
+                        // Si se usa directamente 'i' dentro de @onclick, el valor capturado puede quedar en el último índice,
+                        // causando IndexOutOfRangeException al hacer click.
+                        var rowIndex = i;
                         var r = _rows[i];
                         <tr>
                             @foreach (var c in _data.Columns)
                             {
                                 <td>
-                                    @RenderCell(i, c)
+                                    @RenderCell(rowIndex, c)
                                 </td>
                             }
                             <td class="center">
-                                <button class="btn" @onclick="(() => GuardarFila(i))" disabled="@(!_canEdit || !_rows[i].HasChanges)">Guardar</button>
-                                <button class="btn" @onclick="(() => EliminarFila(i))" disabled="@(!_canDelete)">Eliminar</button>
+                                <!-- Guardar siempre disponible cuando hay permisos de edición.
+                                     GuardarFila valida si realmente hay cambios. -->
+                                <button class="btn" @onclick="(() => GuardarFila(rowIndex))" disabled="@(!_canEdit)">Guardar</button>
+                                <button class="btn" @onclick="(() => EliminarFila(rowIndex))" disabled="@(!_canDelete)">Eliminar</button>
                             </td>
                         </tr>
                     }
@@ -267,16 +273,26 @@ else
             return;
         }
 
-        // Input date / time cuando aplica.
-        var inputType = col.DataType.ToLowerInvariant() switch
+        // Input según tipo de columna (evita letras en números, etc.)
+        var dtType = col.DataType.ToLowerInvariant();
+        var inputType = dtType switch
         {
             "date" => "date",
-            "datetime" => "date",
-            "datetime2" => "date",
-            "smalldatetime" => "date",
+            "datetime" => "datetime-local",
+            "datetime2" => "datetime-local",
+            "smalldatetime" => "datetime-local",
             "time" => "time",
-            "int" or "bigint" or "smallint" or "tinyint" or "decimal" or "numeric" or "money" or "smallmoney" or "float" or "real" => "text",
+            "int" or "bigint" or "smallint" or "tinyint" or "decimal" or "numeric" or "money" or "smallmoney" or "float" or "real" => "number",
             _ => "text"
+        };
+
+        var step = dtType switch
+        {
+            "datetime" or "datetime2" or "smalldatetime" => "60",
+            "time" => "60",
+            "decimal" or "numeric" or "money" or "smallmoney" or "float" or "real" => "0.01",
+            "int" or "bigint" or "smallint" or "tinyint" => "1",
+            _ => null
         };
 
         builder.OpenElement(10, "input");
@@ -284,7 +300,10 @@ else
         builder.AddAttribute(12, "style", "min-width:160px;");
         builder.AddAttribute(13, "type", inputType);
         builder.AddAttribute(14, "value", current ?? string.Empty);
-        builder.AddAttribute(15, "oninput", EventCallback.Factory.Create<ChangeEventArgs>(this, e =>
+        if (!string.IsNullOrWhiteSpace(step))
+            builder.AddAttribute(14, "step", step);
+        // onchange es más estable que oninput en Blazor Server para este editor dinámico.
+        builder.AddAttribute(15, "onchange", EventCallback.Factory.Create<ChangeEventArgs>(this, e =>
         {
             SetEdit(rowIndex, col.Name, e.Value?.ToString());
         }));
@@ -295,17 +314,37 @@ else
     {
         if (raw is null || raw is DBNull) return string.Empty;
 
-        if (col.DataType.Equals("date", StringComparison.OrdinalIgnoreCase)
-            || col.DataType.Equals("datetime", StringComparison.OrdinalIgnoreCase)
+        if (col.DataType.Equals("date", StringComparison.OrdinalIgnoreCase))
+        {
+            if (raw is DateTime dt) return dt.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (col.DataType.Equals("datetime", StringComparison.OrdinalIgnoreCase)
             || col.DataType.Equals("datetime2", StringComparison.OrdinalIgnoreCase)
             || col.DataType.Equals("smalldatetime", StringComparison.OrdinalIgnoreCase))
         {
-            if (raw is DateTime dt) return dt.ToString("yyyy-MM-dd");
+            // Para input datetime-local
+            if (raw is DateTime dt) return dt.ToString("yyyy-MM-ddTHH:mm", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         if (col.DataType.Equals("time", StringComparison.OrdinalIgnoreCase))
         {
-            if (raw is TimeSpan ts) return ts.ToString(@"hh\:mm");
+            if (raw is TimeSpan ts) return ts.ToString(@"hh\:mm", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        // Para inputs numéricos, usar InvariantCulture para evitar comas/formatos locales.
+        if (col.DataType.Equals("int", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("bigint", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("smallint", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("tinyint", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("decimal", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("numeric", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("money", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("smallmoney", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("float", StringComparison.OrdinalIgnoreCase)
+            || col.DataType.Equals("real", StringComparison.OrdinalIgnoreCase))
+        {
+            return Convert.ToString(raw, System.Globalization.CultureInfo.InvariantCulture);
         }
 
         if (raw is byte[] b && b.Length > 0)
@@ -329,9 +368,21 @@ else
 
         if (_data is null) return;
         if (_data.PrimaryKeyColumns.Count == 0) { _msgError = "La tabla no tiene PK."; return; }
+        if (rowIndex < 0 || rowIndex >= _rows.Count)
+        {
+            _msgError = "No se pudo guardar: la fila ya no existe (índice fuera de rango). Recargue la tabla.";
+            return;
+        }
 
         var (schema, table) = ParseTableKey();
         var r = _rows[rowIndex];
+
+        if (r.Edits.Count == 0)
+        {
+            _msgError = "No hay cambios que guardar en este registro.";
+            return;
+        }
+
         var key = r.BuildKey(_data.PrimaryKeyColumns);
 
         var (ok, err) = await TablaEditorService.UpdateRowAsync(_username, schema, table, key, r.Edits);
@@ -352,6 +403,11 @@ else
 
         if (_data is null) return;
         if (_data.PrimaryKeyColumns.Count == 0) { _msgError = "La tabla no tiene PK."; return; }
+        if (rowIndex < 0 || rowIndex >= _rows.Count)
+        {
+            _msgError = "No se pudo eliminar: la fila ya no existe (índice fuera de rango). Recargue la tabla.";
+            return;
+        }
 
         var (schema, table) = ParseTableKey();
         var r = _rows[rowIndex];

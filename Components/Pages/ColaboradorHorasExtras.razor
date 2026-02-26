@@ -28,7 +28,7 @@
         </div>
         <div class="rrhh-field">
             <label>Horas solicitadas</label>
-            <InputNumber class="form-control" @bind-Value="_horas" />
+            <InputNumber class="form-control" @bind-Value="_horas" min="1" max="4" />
         </div>
         <div class="rrhh-field rrhh-actions">
             <button class="btn-rrhh btn-primary" @onclick="EnviarAsync" disabled="@_loading">@(_loading ? "Enviando..." : "Enviar")</button>

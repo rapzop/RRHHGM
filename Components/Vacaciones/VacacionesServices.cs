@@ -82,6 +82,19 @@ namespace RRHHGM.Components.Vacaciones
             var (ok, colabId, cedula, error) = await TryGetColaboradorAsync(con, username);
             if (!ok) return (false, error);
 
+            // REGLA: solo 1 solicitud Pendiente por colaborador.
+            // Debe esperar Aprobación/Rechazo para poder solicitar nuevamente.
+            if (await ExisteSolicitudPendienteAsync(con, colabId, cedula))
+                return (false, "Ya existe una solicitud de vacaciones pendiente. Debe esperar la resolución para poder solicitar nuevamente.");
+
+            if (fechaInicio <= DateTime.Today)
+                return (false, "No se pueden solicitar vacaciones para días que ya pasaron.");
+            if (fechaFin < DateTime.Today)
+                return (false, "No se pueden solicitar vacaciones para días que ya pasaron.");
+
+            // tu validación de rango (si no está, ponla)
+            if (fechaFin < fechaInicio)
+                return (false, "La fecha finaliza no puede ser menor que la fecha inicio.");
             // 1) Validación de feriados (si existe tabla)
             if (await RangoIncluyeFeriadoAsync(con, fechaInicio, fechaFin))
                 return (false, "No se pueden solicitar vacaciones en días feriados (según la tabla de feriados).");
@@ -95,13 +108,21 @@ namespace RRHHGM.Components.Vacaciones
             if (await ExisteTraslapeActivoAsync(con, colabId, cedula, fechaInicio, fechaFin))
                 return (false, "Ya existe una solicitud de vacaciones activa que se traslapa con esas fechas.");
 
-            // 4) Validación de saldo: se calcula al inicio del periodo solicitado
-            var saldoEnInicio = await GetSaldoAsync(con, colabId, cedula, fechaInicio);
+            // 3.1) Bloqueo: no permitir crear otra solicitud si existe alguna PENDIENTE.
+            // (según tu requerimiento: hasta que notifiquen la resolución no se pueden pedir más.)
+            if (await TieneSolicitudPendienteAsync(con, colabId, cedula))
+                return (false, "Ya existe una solicitud de vacaciones pendiente. Espere a que sea aprobada o rechazada para solicitar nuevamente.");
+
+            // 4) Validación de saldo
+            // IMPORTANTE: el saldo NO debe "proyectar" meses futuros solo porque las vacaciones
+            // sean para una fecha posterior. Se calcula con corte HOY.
+            var fechaCorteSaldo = DateTime.Today;
+            var saldoEnCorte = await GetSaldoAsync(con, colabId, cedula, fechaCorteSaldo);
 
             // Para evitar que un colaborador meta 10 solicitudes pendientes y luego se aprueben todas,
-            // se valida contra días PENDIENTES (los aprobados ya están descontados dentro de saldoEnInicio).
-            var pendientes = await GetDiasPendientesAsync(con, colabId, cedula, fechaInicio);
-            var disponiblesParaSolicitar = Math.Max(0, saldoEnInicio - pendientes);
+            // se valida contra días PENDIENTES (los aprobados ya están descontados dentro de saldoEnCorte).
+            var pendientes = await GetDiasPendientesAsync(con, colabId, cedula, fechaCorteSaldo);
+            var disponiblesParaSolicitar = Math.Max(0, saldoEnCorte - pendientes);
 
             if (disponiblesParaSolicitar < cantidad)
             {
@@ -123,8 +144,12 @@ namespace RRHHGM.Components.Vacaciones
                 // Se guarda como 'P' por compatibilidad.
                 cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = EstadoP_Char;
 
-                cmd.Parameters.AddWithValue("@sol", DateTime.Now);
-                cmd.Parameters.Add("@res", SqlDbType.DateTime2).Value = DBNull.Value;
+                // NOTA: en este esquema FechaResolucion NO permite NULL.
+                // Para solicitudes Pendientes se guarda igual a la FechaSolicitud;
+                // al aprobar/rechazar se actualiza con la fecha real de resolución.
+                var now = DateTime.Now;
+                cmd.Parameters.AddWithValue("@sol", now);
+                cmd.Parameters.AddWithValue("@res", now);
 
                 cmd.Parameters.AddWithValue("@colabId", colabId);
                 cmd.Parameters.AddWithValue("@cedula", cedula);
@@ -440,15 +465,30 @@ namespace RRHHGM.Components.Vacaciones
 
         private static int CalcularDiasAcumulados(DateTime fechaIngreso, DateTime fechaCorte)
         {
-            // Regla simple para el proyecto:
-            // - Se acumula 1.25 días por mes trabajado (≈ 15 días/año).
-            // - Se redondea hacia abajo.
-            var months = (fechaCorte.Year - fechaIngreso.Year) * 12 + (fechaCorte.Month - fechaIngreso.Month);
-            if (fechaCorte.Day < fechaIngreso.Day) months--;
+            // REGLA (según tu tutor):
+            // - 1 día por mes COMPLETO trabajado.
+            // - Máximo 12 por año.
+            // - No se acumula de un año a otro (cada 1 de enero vuelve a 0).
 
-            months = Math.Max(0, months);
-            var acumulado = months * 1.25m;
-            return (int)Math.Floor(acumulado);
+            if (fechaCorte < fechaIngreso)
+                return 0;
+
+            // Se calcula SOLO dentro del año del corte.
+            var yearStart = new DateTime(fechaCorte.Year, 1, 1);
+            var ini = (fechaIngreso.Date < yearStart) ? yearStart : fechaIngreso.Date;
+            var fin = fechaCorte.Date;
+
+            if (fin < ini)
+                return 0;
+
+            // Meses completos entre ini..fin.
+            var meses = (fin.Year - ini.Year) * 12 + (fin.Month - ini.Month);
+            if (fin.Day < ini.Day)
+                meses -= 1;
+
+            if (meses < 0) meses = 0;
+            if (meses > 12) meses = 12;
+            return meses;
         }
 
         private static int ContarDiasHabiles(DateTime inicio, DateTime fin)
@@ -530,18 +570,23 @@ namespace RRHHGM.Components.Vacaciones
 
         private async Task<int> GetDiasPendientesAsync(SqlConnection con, int colabId, long cedula, DateTime hastaFecha)
         {
+            // Pendientes dentro del AÑO de corte (no se acumula entre años).
+            var y0 = new DateTime(hastaFecha.Year, 1, 1);
+            var y1 = y0.AddYears(1);
+
             string sql =
-                "SELECT COALESCE(SUM(CantidadDias),0) " +
-                "FROM rrhh.vacaciones " +
-                "WHERE Colaborador_idColaborador =  AND Colaborador_Persona_Cedula =  " +
-                "AND fechaInicio <=  " +
-                "AND (Estado =  OR Estado = 0x00);";
+                "SELECT COALESCE(SUM(v.CantidadDias),0) " +
+                "FROM rrhh.vacaciones v " +
+                "WHERE v.Colaborador_idColaborador = @id AND v.Colaborador_Persona_Cedula = @cedula " +
+                "AND v.FechaSolicitud >= @y0 AND v.FechaSolicitud < @y1 " +
+                "AND (v.Estado = @estadoP OR v.Estado = 0x00);";
 
             await using var cmd = new SqlCommand(sql, con);
-            cmd.Parameters.AddWithValue("", colabId);
-            cmd.Parameters.AddWithValue("", cedula);
-            cmd.Parameters.AddWithValue("", hastaFecha.Date);
-            cmd.Parameters.Add("", SqlDbType.Binary, 1).Value = EstadoP_Char;
+            cmd.Parameters.AddWithValue("@id", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@y0", y0);
+            cmd.Parameters.AddWithValue("@y1", y1);
+            cmd.Parameters.Add("@estadoP", SqlDbType.Binary, 1).Value = EstadoP_Char;
 
             var obj = await cmd.ExecuteScalarAsync();
             return Convert.ToInt32(obj);
@@ -571,6 +616,25 @@ namespace RRHHGM.Components.Vacaciones
 
             var obj = await cmd.ExecuteScalarAsync();
             return obj is not null && obj is not DBNull;
+        }
+
+        private async Task<bool> TieneSolicitudPendienteAsync(SqlConnection con, int colabId, long cedula)
+        {
+            const string sql = @"
+SELECT TOP 1 1
+FROM rrhh.vacaciones v
+WHERE v.Colaborador_idColaborador = @id
+  AND v.Colaborador_Persona_Cedula = @cedula
+  AND (v.Estado = @estadoP OR v.Estado = 0x00)
+";
+
+            await using var cmd = new SqlCommand(sql, con);
+            cmd.Parameters.AddWithValue("@id", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.Add("@estadoP", SqlDbType.Binary, 1).Value = EstadoP_Char;
+
+            var obj = await cmd.ExecuteScalarAsync();
+            return obj is not null;
         }
 
         private async Task<bool> ExisteTraslapeAprobadoAsync(SqlConnection con, SqlTransaction tx, VacacionKeyDto key, DateTime solicitudActual, DateTime ini, DateTime fin)
@@ -830,6 +894,25 @@ namespace RRHHGM.Components.Vacaciones
             var colabId = Convert.ToInt32(rd.GetValue(0));
             var cedula = Convert.ToInt64(rd.GetValue(1));
             return (true, colabId, cedula, null);
+        }
+
+        private async Task<bool> ExisteSolicitudPendienteAsync(SqlConnection con, int colabId, long cedula)
+        {
+            // Bloqueo: solo una solicitud en estado Pendiente por colaborador.
+            const string sql = @"
+SELECT TOP 1 1
+FROM rrhh.vacaciones
+WHERE Colaborador_idColaborador = @id
+  AND Colaborador_Persona_Cedula = @ced
+  AND Estado = @estadoP;";
+
+            await using var cmd = new SqlCommand(sql, con);
+            cmd.Parameters.AddWithValue("@id", colabId);
+            cmd.Parameters.AddWithValue("@ced", cedula);
+            cmd.Parameters.Add("@estadoP", SqlDbType.VarBinary, 1).Value = EstadoP_Char;
+
+            var r = await cmd.ExecuteScalarAsync();
+            return r is not null && r != DBNull.Value;
         }
     }
 

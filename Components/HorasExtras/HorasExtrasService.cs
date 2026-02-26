@@ -217,14 +217,15 @@ WHERE s.name = 'rrhh'
         if (string.IsNullOrWhiteSpace(username))
             return (false, "Usuario no autenticado.");
 
-        if (horasSolicitadas <= 0)
-            return (false, "Debe ingresar una cantidad de horas válida.");
+        // Rango requerido: 1 a 4 horas
+        if (horasSolicitadas < 1 || horasSolicitadas > 4)
+            return (false, "Solo se permite solicitar de 1 a 4 horas extra.");
 
         var fecha = fechaTrabajo.Date;
         var hoy = DateTime.Today;
 
         //if (fecha > DateTime.Today)
-           // return (false, "No se pueden solicitar horas extras para una fecha futura (mañana o más).");
+        // return (false, "No se pueden solicitar horas extras para una fecha futura (mañana o más).");
 
         // "hace un mes (no debe)" -> se restringe a 4 semanas (28 días)
         if (fecha < DateTime.Today.AddDays(-28))
@@ -543,84 +544,84 @@ WHERE
         string cedula,
         DateTime fecha)
     {
-        // 1) Horario
+        // NOTA: rrhh.asistencia guarda solo la última marca del día (por PK),
+        // por eso no es confiable para reconstruir entrada/salida.
+        // La fuente principal para validar horas trabajadas es rrhh.horario (HoraEntrada/HoraSalida/HorasTotales).
+        // Requisito: NO se requiere marcar salida para solicitar horas extra.
+
         await EnsureHorarioColsAsync(con);
 
-        var sqlHorario = $@"
-SELECT TOP 1 HoraEntrada, HoraSalida
+        var sql = $@"SELECT TOP(1) HoraEntrada, HoraSalida, HorasTotales
 FROM rrhh.horario
-WHERE
-    [{_horColabIdCol}] = @colabId
-    AND [{_horCedulaCol}] = @cedula
-    AND FechaInicio <= @fecha
-ORDER BY FechaInicio DESC;";
+WHERE [{_horColabIdCol}] = @colabId
+  AND [{_horCedulaCol}] = @cedula
+  AND FechaInicio = @fecha;";
 
         TimeSpan? horaEntrada = null;
         TimeSpan? horaSalida = null;
+        TimeSpan? horasTotales = null;
 
-        await using (var cmd = new SqlCommand(sqlHorario, con))
+        await using (var cmd = new SqlCommand(sql, con))
         {
             cmd.Parameters.AddWithValue("@colabId", colabId);
             cmd.Parameters.AddWithValue("@cedula", cedula);
             cmd.Parameters.AddWithValue("@fecha", fecha.Date);
+
             await using var rd = await cmd.ExecuteReaderAsync();
             if (await rd.ReadAsync())
             {
                 horaEntrada = rd.IsDBNull(0) ? null : (TimeSpan)rd[0];
                 horaSalida = rd.IsDBNull(1) ? null : (TimeSpan)rd[1];
+                horasTotales = rd.IsDBNull(2) ? null : (TimeSpan)rd[2];
             }
         }
 
-        if (horaEntrada is null || horaSalida is null)
-            return (false, 0, "No hay un horario asignado para el colaborador (no se puede validar la marca).");
+        if (horaEntrada is null)
+            return (false, 0, "No se encontró marca de entrada para ese día.");
 
-        var minutosHorario = (int)(horaSalida.Value - horaEntrada.Value).TotalMinutes;
-        if (minutosHorario <= 0)
-            return (false, 0, "El horario del colaborador es inválido (hora salida <= hora entrada).");
-
-        // 2) Marca (Asistencia + Movimientos)
-        await EnsureAsistenciaColsAsync(con);
-
-        var sqlMarca = $@"
-SELECT
-    MIN(a.Hora) AS HoraEntrada,
-    MAX(a.Hora) AS HoraSalida
-FROM rrhh.asistencia a
-WHERE
-    a.[{_asisColabIdCol}] = @colabId
-    AND a.[{_asisCedulaCol}] = @cedula
-    AND a.Fecha = @fecha;";
-
-        TimeSpan? marcaEntrada = null;
-        TimeSpan? marcaSalida = null;
-
-        await using (var cmd = new SqlCommand(sqlMarca, con))
+        // Totales: preferir HorasTotales; si viene 0/NULL, calcular por diferencia.
+        // Si no hay salida registrada:
+        // - si es HOY, se estima con la hora actual.
+        // - si es un día pasado, se permite solicitar (máx 4) y queda pendiente de aprobación.
+        var total = horasTotales.GetValueOrDefault(TimeSpan.Zero);
+        if (total <= TimeSpan.Zero)
         {
-            cmd.Parameters.AddWithValue("@colabId", colabId);
-            cmd.Parameters.AddWithValue("@cedula", cedula);
-            cmd.Parameters.AddWithValue("@fecha", fecha.Date);
-            await using var rd = await cmd.ExecuteReaderAsync();
-            if (await rd.ReadAsync())
+            if (horaSalida is not null)
             {
-                marcaEntrada = rd.IsDBNull(0) ? null : (TimeSpan)rd[0];
-                marcaSalida = rd.IsDBNull(1) ? null : (TimeSpan)rd[1];
+                total = horaSalida.Value - horaEntrada.Value;
+                if (total < TimeSpan.Zero) total = total.Add(TimeSpan.FromDays(1));
+            }
+            else
+            {
+                if (fecha.Date == DateTime.Today)
+                {
+                    total = DateTime.Now.TimeOfDay - horaEntrada.Value;
+                    if (total < TimeSpan.Zero) total = total.Add(TimeSpan.FromDays(1));
+                }
+                else
+                {
+                    return (true, 4, null);
+                }
             }
         }
 
-        if (marcaEntrada is null || marcaSalida is null)
-            return (false, 0, "No se encontraron marcas de entrada/salida para ese día.");
+        if (total <= TimeSpan.Zero)
+            return (false, 0, "La marca del colaborador es inválida (tiempo trabajado <= 0).");
 
-        var minutosMarcados = (int)(marcaSalida.Value - marcaEntrada.Value).TotalMinutes;
-        if (minutosMarcados <= 0)
-            return (false, 0, "La marca del colaborador es inválida (salida <= entrada).");
+        // Jornada base: 8 horas.
+        const decimal jornadaBaseHoras = 8m;
+        var totalHoras = (decimal)total.TotalMinutes / 60m;
+        var extraHoras = totalHoras - jornadaBaseHoras;
 
-        var minutosExtra = minutosMarcados - minutosHorario;
-        if (minutosExtra <= 0)
-            return (false, 0, "Según la marca, ese día no tiene horas extras disponibles.");
+        if (extraHoras <= 0m)
+            return (false, 0, "Según el tiempo trabajado, ese día no tiene horas extras disponibles.");
 
-        var horasPermitidas = (int)Math.Floor(minutosExtra / 60d);
+        var horasPermitidas = (int)Math.Floor((double)extraHoras);
         if (horasPermitidas <= 0)
             return (false, 0, "Las horas extras disponibles son menores a 1 hora.");
+
+        // Límite máximo por requerimiento: 4
+        if (horasPermitidas > 4) horasPermitidas = 4;
 
         return (true, horasPermitidas, null);
     }

@@ -55,7 +55,7 @@
 
             <div>
                 <label><b>Hora inicio</b></label><br />
-                <input type="time" @bind-value="HoraInicio" @bind-value:format="HH:mm" step="60" />
+                <input type="time" @bind-value="HoraInicio" @bind-value:format="HH:mm" step="60" min="08:00" max="17:00" />
             </div>
         }
         else
@@ -161,7 +161,7 @@
 
     private DateTime FechaUnica = DateTime.Today;
     private int Horas = 3;
-    private TimeOnly? HoraInicio = new TimeOnly(8, 0);
+    private TimeOnly HoraInicio = new(8, 0);
 
     private DateTime FechaInicio = DateTime.Today;
     private DateTime FechaFinaliza = DateTime.Today;
@@ -221,7 +221,7 @@
 
         if (EsPorHoras)
         {
-            var hora = HoraInicio?.ToTimeSpan();
+            var hora = HoraInicio.ToTimeSpan();
 
             var (ok, err) = await PermisoService.CrearSolicitudAsync(
                 username: UserName,

@@ -6,12 +6,12 @@ namespace RRHHGM.Components.Auth;
 
 public sealed class AuthService
 {
-    private readonly RRHHContext _db;
+    private readonly IDbContextFactory<RRHHContext> _dbFactory;
     private readonly CustomAuthStateProvider _authStateProvider;
 
-    public AuthService(RRHHContext db, AuthenticationStateProvider authStateProvider)
+    public AuthService(IDbContextFactory<RRHHContext> dbFactory, AuthenticationStateProvider authStateProvider)
     {
-        _db = db;
+        _dbFactory = dbFactory;
         _authStateProvider = (CustomAuthStateProvider)authStateProvider;
     }
 
@@ -20,7 +20,10 @@ public sealed class AuthService
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
             return (false, "Debe ingresar usuario y contraseña.", null);
 
-        var user = await _db.Usuarios
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        var user = await db.Usuarios
+            .AsNoTracking()
             .Include(u => u.RolIdrolcolaboradorNavigation)
             .FirstOrDefaultAsync(u => u.NombreUsuario == username);
 

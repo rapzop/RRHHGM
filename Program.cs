@@ -16,9 +16,11 @@ builder.Services.AddScoped<AsistenciaService>();
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
-builder.Services.AddDbContext<RRHHContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("RRHH")),
-    ServiceLifetime.Transient);
+// Blazor Server puede ejecutar operaciones concurrentes dentro del mismo circuito.
+// Para evitar: "A second operation was started on this context instance...",
+// se usa DbContextFactory y se crea un DbContext por operación.
+builder.Services.AddDbContextFactory<RRHHContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("RRHH")));
 
 builder.Services.AddAuthorizationCore();
 builder.Services.AddCascadingAuthenticationState();

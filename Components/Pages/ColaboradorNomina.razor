@@ -32,6 +32,13 @@
                         <th>Periodo</th>
                         <th>Fecha Pago</th>
 
+                        <th class="num">Horas trabajadas</th>
+                        <th class="num">Horas pagadas</th>
+                        <th class="center">Días trabajados</th>
+                        <th class="center">Faltas</th>
+                        <th class="center">Incap. CG</th>
+                        <th class="center">Incap. SG</th>
+
                         <th class="num">Salario Base ₡</th>
                         <th class="num">Horas Extra ₡</th>
                         <th class="num">Salario Bruto ₡</th>
@@ -57,6 +64,13 @@
                             </td>
 
                             <td class="center">@D(x.FechaPago)</td>
+
+                            <td class="num">@N2(x.HorasTrabajadas)</td>
+                            <td class="num">@N2(x.HorasPagadas)</td>
+                            <td class="center">@x.DiasTrabajados</td>
+                            <td class="center">@x.DiasFaltados</td>
+                            <td class="center">@x.DiasIncapConGoce</td>
+                            <td class="center">@x.DiasIncapSinGoce</td>
 
                             <td class="num">@N2(x.SalarioBase)</td>
                             <td class="num">@N2(x.HorasExtras)</td>
