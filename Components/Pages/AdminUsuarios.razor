@@ -45,25 +45,28 @@
                     <div class="row g-3">
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Cédula</label>
-                            <input class="form-control" type="number" min="1" @bind="Nuevo.Cedula" />
+                            <input class="form-control"
+                                   type="number"
+                                   min="100000000" max="999999999999"
+                                   @bind="Nuevo.Cedula"
+                                   @oninput="OnCedulaInput" />
                         </div>
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Fecha nacimiento</label>
-                            <input class="form-control" type="date" @bind-value="Nuevo.FechaNacimiento" @bind-value:format="yyyy-MM-dd" />
-                            <div class="rrhh-help">Debe ser mayor de 18 años.</div>
+                            <input class="form-control" type="date" @bind-value="Nuevo.FechaNacimiento" @bind-value:format="yyyy-MM-dd" />                         
                         </div>
 
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Nombre</label>
-                            <input class="form-control" @bind="Nuevo.Nombre" />
+                            <input class="form-control" @bind="Nuevo.Nombre" @oninput="OnNombreInputNombre" />
                         </div>
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Apellido 1</label>
-                            <input class="form-control" @bind="Nuevo.Apellido1" />
+                            <input class="form-control" @bind="Nuevo.Apellido1" @oninput="OnNombreInputApellido1" />
                         </div>
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Apellido 2</label>
-                            <input class="form-control" @bind="Nuevo.Apellido2" />
+                            <input class="form-control" @bind="Nuevo.Apellido2" @oninput="OnNombreInputApellido2" />
                         </div>
                     </div>
                 </div>
@@ -74,8 +77,10 @@
                     <div class="row g-3">
                         <div class="col-12">
                             <label class="form-label fw-bold">Correo</label>
-                            <input class="form-control" @bind="Nuevo.Correo" placeholder="ejemplo@correo.com" />
-                            <div class="rrhh-help">El correo debe incluir &#64;.</div>
+                            <input class="form-control" type="email"
+                                   @bind="Nuevo.Correo"
+                                   pattern="@EmailPattern"
+                                   placeholder="ejemplo@correo.com" />
                         </div>
 
                         <div class="col-12 col-md-6">
@@ -91,12 +96,16 @@
 
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Teléfono</label>
-                            <input class="form-control" @bind="Nuevo.Telefono" />
+                            <input class="form-control" inputmode="numeric" @bind="Nuevo.Telefono" maxlength="8"
+                                   pattern="^\d{8}$"
+                                   title="Debe tener exactamente 8 números" @oninput="OnTelefonoInput" />
                         </div>
 
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Teléfono emergencia</label>
-                            <input class="form-control" @bind="Nuevo.TelefonoEmergencia" />
+                            <input class="form-control" inputmode="numeric" @bind="Nuevo.TelefonoEmergencia" maxlength="8"
+                                   pattern="^\d{8}$"
+                                   title="Debe tener exactamente 8 números" @oninput="OnTelefonoEmergenciaInput" />
                         </div>
 
                         <div class="col-12 col-md-6">
@@ -118,49 +127,38 @@
                     <div class="row g-3">
                         <div class="col-12 col-md-4">
                             <label class="form-label fw-bold">Provincia</label>
-                            <input class="form-control"
-                                   list="dlProvincias"
-                                   placeholder="Escriba o seleccione..."
-                                   @bind="Nuevo.ProvinciaNombre"
-                                   @bind:after="OnProvinciaNombreChanged" />
-                            <datalist id="dlProvincias">
+                            <select class="form-select" @bind="ProvinciaIdSel" @bind:after="OnProvinciaChanged">
+                                <option value="0">-- Seleccionar --</option>
                                 @foreach (var p in Provincias)
                                 {
-                                    <option value="@p.Nombre"></option>
+                                    <option value="@p.Id">@p.Nombre</option>
                                 }
-                            </datalist>
-                            <div class="rrhh-help">Se permite agregar nuevas provincias.</div>
+                            </select>
+                            <div class="rrhh-help">Catálogo oficial (sin escritura libre).</div>
                         </div>
 
                         <div class="col-12 col-md-4">
                             <label class="form-label fw-bold">Cantón</label>
-                            <input class="form-control"
-                                   list="dlCantones"
-                                   placeholder="Escriba o seleccione..."
-                                   @bind="Nuevo.CantonNombre"
-                                   @bind:after="OnCantonNombreChanged" />
-                            <datalist id="dlCantones">
+                            <select class="form-select" @bind="CantonIdSel" @bind:after="OnCantonChanged" disabled="@(ProvinciaIdSel<=0)">
+                                <option value="0">-- Seleccionar --</option>
                                 @foreach (var c in Cantones)
                                 {
-                                    <option value="@c.Nombre"></option>
+                                    <option value="@c.Id">@c.Nombre</option>
                                 }
-                            </datalist>
-                            <div class="rrhh-help">Se permite agregar nuevos cantones.</div>
+                            </select>
+                            <div class="rrhh-help">Catálogo oficial (sin escritura libre).</div>
                         </div>
 
                         <div class="col-12 col-md-4">
                             <label class="form-label fw-bold">Distrito</label>
-                            <input class="form-control"
-                                   list="dlDistritos"
-                                   placeholder="Escriba o seleccione..."
-                                   @bind="Nuevo.DistritoNombre" />
-                            <datalist id="dlDistritos">
+                            <select class="form-select" @bind="Nuevo.DistritoId" disabled="@(CantonIdSel<=0)">
+                                <option value="0">-- Seleccionar --</option>
                                 @foreach (var d in Distritos)
                                 {
-                                    <option value="@d.Nombre"></option>
+                                    <option value="@d.Id">@d.Nombre</option>
                                 }
-                            </datalist>
-                            <div class="rrhh-help">Se permite agregar nuevos distritos.</div>
+                            </select>
+                            <div class="rrhh-help">Catálogo oficial (sin escritura libre).</div>
                         </div>
 
                         <div class="col-12">
@@ -179,12 +177,12 @@
                     <div class="row g-3">
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Fecha ingreso</label>
-                            <input class="form-control" type="date" @bind-value="Nuevo.FechaIngreso" @bind-value:format="yyyy-MM-dd" />
+                            <input class="form-control" type="date" min="@HoyIso" @bind-value="Nuevo.FechaIngreso" @bind-value:format="yyyy-MM-dd" />
                         </div>
 
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Salario mensual ₡</label>
-                            <input class="form-control" type="number" step="0.01" min="0" @bind="Nuevo.SalarioMensual" />
+                            <input class="form-control" type="number" step="1" min="250000" max="2000000" @bind="Nuevo.SalarioMensual" />
                         </div>
 
                         <div class="col-12 col-md-6">
@@ -224,7 +222,7 @@
                     <div class="row g-3">
                         <div class="col-12">
                             <label class="form-label fw-bold">Nombre de usuario</label>
-                            <input class="form-control" @bind="Nuevo.NombreUsuario" />
+                            <input class="form-control" pattern="[A-Za-z0-9]+" @bind="Nuevo.NombreUsuario" @oninput="OnUsernameInput" placeholder="Solo letras y números" />
                             <div class="rrhh-help">
                                 Si es correo, debe incluir <b>&#64;</b>. Si no es correo, no debe contener números.
                             </div>
@@ -331,6 +329,8 @@
 @code {
     private string Tab = "crear";
 
+    private const string EmailPattern = @"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$";
+
     private EmpleadoCreateDto Nuevo = new()
     {
         FechaNacimiento = DateTime.Today.AddYears(-20),
@@ -355,8 +355,10 @@
     private List<CantonDto> Cantones = new();
     private List<DistritoDto> Distritos = new();
 
-    private int ProvinciaId;
-    private int CantonId;
+    private int ProvinciaIdSel;
+    private int CantonIdSel;
+
+    private string HoyIso => DateTime.Today.ToString("yyyy-MM-dd");
 
     // reset
     private string ResetUser = string.Empty;
@@ -389,32 +391,81 @@
         if (TiposTelefono.Count > 0) Nuevo.TipoTelefonoId = TiposTelefono[0].Id;
     }
 
-    private async Task OnProvinciaNombreChanged()
+    private async Task OnProvinciaChanged()
     {
-        // Se recalculan sugerencias según provincia digitada.
-        ProvinciaId = Provincias.FirstOrDefault(p => string.Equals(p.Nombre?.Trim(), Nuevo.ProvinciaNombre?.Trim(), StringComparison.OrdinalIgnoreCase))?.Id ?? 0;
-
         Cantones = new();
         Distritos = new();
-        CantonId = 0;
+        CantonIdSel = 0;
+        Nuevo.DistritoId = 0;
 
-        // Se limpian valores dependientes para evitar combinaciones inconsistentes.
-        Nuevo.CantonNombre = string.Empty;
-        Nuevo.DistritoNombre = string.Empty;
-
-        if (ProvinciaId > 0)
-            Cantones = await UsuariosService.GetCantonesAsync(ProvinciaId);
+        if (ProvinciaIdSel > 0)
+            Cantones = await UsuariosService.GetCantonesAsync(ProvinciaIdSel);
     }
 
-    private async Task OnCantonNombreChanged()
+    private async Task OnCantonChanged()
     {
-        CantonId = Cantones.FirstOrDefault(c => string.Equals(c.Nombre?.Trim(), Nuevo.CantonNombre?.Trim(), StringComparison.OrdinalIgnoreCase))?.Id ?? 0;
-
         Distritos = new();
-        Nuevo.DistritoNombre = string.Empty;
+        Nuevo.DistritoId = 0;
 
-        if (CantonId > 0)
-            Distritos = await UsuariosService.GetDistritosAsync(CantonId);
+        if (CantonIdSel > 0)
+            Distritos = await UsuariosService.GetDistritosAsync(CantonIdSel);
+    }
+
+    private void OnCedulaInput(ChangeEventArgs e)
+    {
+        var txt = (e.Value?.ToString() ?? string.Empty);
+        txt = new string(txt.Where(char.IsDigit).ToArray());
+        if (txt.Length > 12) txt = txt[..12];
+        if (long.TryParse(txt, out var n))
+            Nuevo.Cedula = n;
+    }
+
+    private void OnTelefonoInput(ChangeEventArgs e)
+    {
+        var txt = (e.Value?.ToString() ?? string.Empty);
+        txt = new string(txt.Where(char.IsDigit).ToArray());
+        Nuevo.Telefono = txt;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(Nuevo.Telefono ?? "", @"^\d{8}$"))
+        {
+            MsgError = "El teléfono debe tener exactamente 8 números.";
+            return;
+        }
+    }
+
+    private void OnTelefonoEmergenciaInput(ChangeEventArgs e)
+    {
+        var txt = (e.Value?.ToString() ?? string.Empty);
+        txt = new string(txt.Where(char.IsDigit).ToArray());
+        Nuevo.TelefonoEmergencia = txt;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(Nuevo.TelefonoEmergencia ?? "", @"^\d{8}$"))
+        {
+            MsgError = "El teléfono de emergencia debe tener exactamente 8 números.";
+            return;
+        }
+    }
+
+    private static string QuitarDigitos(string s) => new string((s ?? string.Empty).Where(ch => !char.IsDigit(ch)).ToArray());
+
+    private void OnNombreInputNombre(ChangeEventArgs e)
+    {
+        Nuevo.Nombre = QuitarDigitos(e.Value?.ToString() ?? string.Empty);
+    }
+
+    private void OnNombreInputApellido1(ChangeEventArgs e)
+    {
+        Nuevo.Apellido1 = QuitarDigitos(e.Value?.ToString() ?? string.Empty);
+    }
+
+    private void OnNombreInputApellido2(ChangeEventArgs e)
+    {
+        Nuevo.Apellido2 = QuitarDigitos(e.Value?.ToString() ?? string.Empty);
+    }
+
+    private void OnUsernameInput(ChangeEventArgs e)
+    {
+        var txt = (e.Value?.ToString() ?? string.Empty);
+        txt = new string(txt.Where(ch => char.IsLetterOrDigit(ch)).ToArray());
+        Nuevo.NombreUsuario = txt;
     }
 
     private async Task CrearEmpleado()
@@ -457,8 +508,8 @@
 
         Confirmar = string.Empty;
 
-        ProvinciaId = 0;
-        CantonId = 0;
+        ProvinciaIdSel = 0;
+        CantonIdSel = 0;
         Cantones = new();
         Distritos = new();
     }

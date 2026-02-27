@@ -1,6 +1,7 @@
 ﻿using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 
 namespace RRHHGM.Components.Usuarios
@@ -73,6 +74,22 @@ namespace RRHHGM.Components.Usuarios
 
     public sealed class UsuariosService
     {
+        // Para proyecto académico: salario mínimo fijo (ajustable en código/config si se requiere).
+        private const decimal SALARIO_MINIMO = 250000m;
+        private const decimal SALARIO_MAXIMO = 2000000m;
+
+        // Username: solo letras y números (sin espacios ni caracteres especiales)
+        private static readonly Regex RxUsername = new("^[A-Za-z0-9]+$", RegexOptions.Compiled);
+
+        // Nombres/apellidos: no permite dígitos (se deja flexible para tildes/espacios/guiones)
+        private static readonly Regex RxNombreSinNumeros = new("^[^0-9]+$", RegexOptions.Compiled);
+
+        // Teléfonos: solo números (8-15 dígitos)
+        private static readonly Regex RxTelefono = new("^\\d{8,15}$", RegexOptions.Compiled);
+
+        // Correo: regex simple (validación de formulario)
+        private static readonly Regex RxEmail = new("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
         private readonly string _cs;
         private readonly CultureInfo _cr = new("es-CR");
 
@@ -188,6 +205,16 @@ ORDER BY isDistrito;";
             return list;
         }
 
+        private static async Task<bool> ExisteDistritoAsync(SqlConnection con, SqlTransaction tx, int distritoId)
+        {
+            const string sql = @"SELECT COUNT(1) FROM rrhh.distrito WHERE isDistrito = @id;";
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@id", distritoId);
+            var obj = await cmd.ExecuteScalarAsync();
+            var n = obj is null ? 0 : Convert.ToInt32(obj);
+            return n > 0;
+        }
+
         private async Task<List<IdNombreDto>> GetIdNombreAsync(string sql, string colId, string colNombre)
         {
             await using var con = new SqlConnection(_cs);
@@ -230,14 +257,13 @@ ORDER BY isDistrito;";
                 if (await ExisteUsuarioAsync(con, (SqlTransaction)tx, dto.NombreUsuario))
                     return (false, "Ese nombre de usuario ya existe.", null);
 
-                // 2) Resolver/crear localización (Provincia/Cantón/Distrito) -> devuelve idDistrito
+                // 2) Localización (Provincia/Cantón/Distrito) debe venir desde catálogos oficiales
                 var distritoId = dto.DistritoId;
                 if (distritoId <= 0)
-                {
-                    var provId = await GetOrCreateProvinciaAsync(con, (SqlTransaction)tx, dto.ProvinciaNombre);
-                    var cantonId = await GetOrCreateCantonAsync(con, (SqlTransaction)tx, provId, dto.CantonNombre);
-                    distritoId = await GetOrCreateDistritoAsync(con, (SqlTransaction)tx, cantonId, dto.DistritoNombre);
-                }
+                    return (false, "Debe seleccionar Provincia/Cantón/Distrito desde el catálogo.", null);
+
+                if (!await ExisteDistritoAsync(con, (SqlTransaction)tx, distritoId))
+                    return (false, "Distrito inválido. Debe seleccionar un valor del catálogo.", null);
 
                 // 3) ids (no identity)
                 var idColab = await NextIdAsync(con, (SqlTransaction)tx, "rrhh.colaborador", "idColaborador");
@@ -457,9 +483,22 @@ VALUES
         private static (bool ok, string? error) Validar(EmpleadoCreateDto dto)
         {
             if (dto.Cedula <= 0) return (false, "Cédula inválida.");
+
+            // Cédula: 9 a 12 dígitos y solo números.
+            var cedTxt = dto.Cedula.ToString(CultureInfo.InvariantCulture);
+            if (cedTxt.Length < 9 || cedTxt.Length > 12)
+                return (false, "La cédula debe tener entre 9 y 12 dígitos.");
+            if (!cedTxt.All(char.IsDigit))
+                return (false, "La cédula solo puede contener números.");
+
             if (string.IsNullOrWhiteSpace(dto.Nombre)) return (false, "Nombre es requerido.");
             if (string.IsNullOrWhiteSpace(dto.Apellido1)) return (false, "Apellido 1 es requerido.");
             if (string.IsNullOrWhiteSpace(dto.Apellido2)) return (false, "Apellido 2 es requerido.");
+
+            // Nombre y apellidos: NO permitir números.
+            if (!RxNombreSinNumeros.IsMatch(dto.Nombre)) return (false, "Nombre inválido (no se permiten números).");
+            if (!RxNombreSinNumeros.IsMatch(dto.Apellido1)) return (false, "Apellido 1 inválido (no se permiten números).");
+            if (!RxNombreSinNumeros.IsMatch(dto.Apellido2)) return (false, "Apellido 2 inválido (no se permiten números).");
 
             // Mayor de edad (>= 18)
             var hoy = DateTime.Today;
@@ -467,11 +506,13 @@ VALUES
             if (dto.FechaNacimiento.Date > mayorEdad)
                 return (false, "No se puede registrar: la persona es menor de edad (debe tener 18 años o más).");
 
-            if (dto.SalarioMensual <= 0m)
-                return (false, "El salario mensual debe ser mayor a 0.");
+            // Salario: mínimo salario mínimo y máximo 2,000,000.
+            if (dto.SalarioMensual < SALARIO_MINIMO || dto.SalarioMensual > SALARIO_MAXIMO)
+                return (false, $"El salario mensual debe estar entre {SALARIO_MINIMO:N0} y {SALARIO_MAXIMO:N0}.");
 
-            if (dto.FechaIngreso.Date > hoy.AddDays(1))
-                return (false, "La fecha de ingreso no puede ser futura.");
+            // Tutor: la fecha de ingreso NO puede ser en el pasado.
+            if (dto.FechaIngreso.Date < hoy)
+                return (false, "La fecha de ingreso no puede ser en el pasado.");
 
             if (dto.DepartamentoId <= 0) return (false, "Debe seleccionar un departamento.");
             if (dto.PuestoId <= 0) return (false, "Debe seleccionar un puesto.");
@@ -480,38 +521,28 @@ VALUES
             if (string.IsNullOrWhiteSpace(dto.Contrasena)) return (false, "Contraseña requerida.");
             if (dto.RolId <= 0) return (false, "Debe seleccionar un rol.");
 
-            // Usuario: si parece correo, validar formato. Si no es correo, no permitir números.
+            // Usuario: no permitir caracteres especiales (solo letras y números).
             var u = dto.NombreUsuario.Trim();
-            if (u.Contains('@'))
-            {
-                var okEmailUser = new EmailAddressAttribute().IsValid(u);
-                if (!okEmailUser) return (false, "Si el usuario es un correo, debe tener formato válido (incluyendo @).");
-            }
-            else
-            {
-                if (u.Any(char.IsDigit)) return (false, "El nombre de usuario no debe contener números.");
-                if (!u.All(ch => char.IsLetter(ch) || ch == '.' || ch == '_' || ch == '-'))
-                    return (false, "El nombre de usuario solo puede tener letras y . _ -");
-            }
+            if (!RxUsername.IsMatch(u))
+                return (false, "El nombre de usuario no debe contener espacios ni caracteres especiales (solo letras y números).");
 
             // Correo
             if (string.IsNullOrWhiteSpace(dto.Correo)) return (false, "Correo requerido.");
             var correo = dto.Correo.Trim();
-            if (!correo.Contains('@')) return (false, "El correo electrónico debe incluir el símbolo @.");
-            if (!new EmailAddressAttribute().IsValid(correo)) return (false, "Correo inválido.");
+            if (!RxEmail.IsMatch(correo)) return (false, "Correo inválido.");
             if (dto.TipoCorreoId <= 0) return (false, "Debe seleccionar un tipo de correo.");
 
             if (string.IsNullOrWhiteSpace(dto.Telefono)) return (false, "Teléfono requerido.");
             if (string.IsNullOrWhiteSpace(dto.TelefonoEmergencia)) return (false, "Teléfono de emergencia requerido.");
             if (dto.TipoTelefonoId <= 0) return (false, "Debe seleccionar un tipo de teléfono.");
 
-            // Dirección (nuevo modo por nombres)
+            // Teléfonos: solo números.
+            if (!RxTelefono.IsMatch(dto.Telefono.Trim())) return (false, "Teléfono inválido (solo números).");
+            if (!RxTelefono.IsMatch(dto.TelefonoEmergencia.Trim())) return (false, "Teléfono de emergencia inválido (solo números).");
+
+            // Dirección: debe seleccionarse desde catálogos (no texto libre).
             if (dto.DistritoId <= 0)
-            {
-                if (string.IsNullOrWhiteSpace(dto.ProvinciaNombre)) return (false, "Provincia requerida.");
-                if (string.IsNullOrWhiteSpace(dto.CantonNombre)) return (false, "Cantón requerido.");
-                if (string.IsNullOrWhiteSpace(dto.DistritoNombre)) return (false, "Distrito requerido.");
-            }
+                return (false, "Debe seleccionar Provincia/Cantón/Distrito desde el catálogo.");
 
             if (string.IsNullOrWhiteSpace(dto.DireccionExacta)) return (false, "Dirección exacta requerida.");
 
