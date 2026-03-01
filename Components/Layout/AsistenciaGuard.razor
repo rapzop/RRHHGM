@@ -1,0 +1,100 @@
+﻿@implements IDisposable
+
+@using System
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Components.Routing
+@using Microsoft.AspNetCore.Components.Authorization
+
+@inject AuthenticationStateProvider AuthStateProvider
+@inject RRHHGM.Components.Asistencia.AsistenciaService AsistenciaService
+@inject RRHHGM.Components.Auth.AuthService AuthService
+@inject NavigationManager Nav
+
+@code {
+    private bool _checking;
+
+    protected override void OnInitialized()
+    {
+        // Se valida cuando el usuario navega a otra página.
+        Nav.LocationChanged += OnLocationChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await CheckAsync();
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        await CheckAsync();
+    }
+
+    private async Task CheckAsync()
+    {
+        if (_checking) return;
+        _checking = true;
+
+        try
+        {
+            var state = await AuthStateProvider.GetAuthenticationStateAsync();
+            var user = state.User;
+
+            if (user.Identity?.IsAuthenticated != true)
+                return;
+
+            // El control de jornada aplica a Colaborador y Admin.
+            var isColaborador = user.IsInRole("Colaborador");
+            var isAdmin = user.IsInRole("Admin");
+
+            if (!isColaborador && !isAdmin)
+                return;
+
+            var uri = new Uri(Nav.Uri);
+            var path = uri.AbsolutePath.ToLowerInvariant();
+
+            var asistenciaPath = isAdmin ? "/admin/asistencia" : "/colaborador/asistencia";
+
+            // Permitir asistencia siempre (y también el login si por alguna razón se llega aquí).
+            if (path == "/" || path.StartsWith(asistenciaPath, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var username = user.FindFirst(ClaimTypes.Name)?.Value
+                           ?? user.Identity?.Name
+                           ?? string.Empty;
+
+            if (string.IsNullOrWhiteSpace(username))
+                return;
+
+            var estado = await AsistenciaService.GetEstadoHoyAsync(username);
+
+            // Si ya marcó salida, no debe poder usar el sistema: se fuerza cierre.
+            if (estado.TieneSalida)
+            {
+                await AuthService.LogoutAsync();
+                Nav.NavigateTo("/", replace: true);
+                return;
+            }
+
+            // Si no ha marcado entrada, no puede usar el sistema (se redirige a asistencia).
+            if (!estado.TieneEntrada)
+            {
+                var returnUrl = Uri.EscapeDataString(path + uri.Query);
+                Nav.NavigateTo($"{asistenciaPath}?returnUrl={returnUrl}", replace: true);
+            }
+        }
+        catch
+        {
+            // Evita romper el circuito de Blazor por un fallo de consulta.
+        }
+        finally
+        {
+            _checking = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        Nav.LocationChanged -= OnLocationChanged;
+    }
+}

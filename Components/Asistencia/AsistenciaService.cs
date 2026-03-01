@@ -9,6 +9,9 @@ namespace RRHHGM.Components.Asistencia
     {
         public DateTime FechaHora { get; set; }
         public string Tipo { get; set; } = string.Empty;
+
+        // Observación para la UI (por ejemplo: "A tiempo" / "Tarde").
+        public string? Observacion { get; set; }
     }
 
     // Estado que usa la UI para habilitar/deshabilitar botones
@@ -22,6 +25,12 @@ namespace RRHHGM.Components.Asistencia
     public sealed class AsistenciaService
     {
         private readonly string _cs;
+
+        // Tolerancia para considerar tardía una entrada.
+        private static readonly TimeSpan ToleranciaTardanza = TimeSpan.FromMinutes(10);
+
+        // Hora estándar en caso de que el sistema no pueda inferir un horario del colaborador.
+        private static readonly TimeSpan HoraEntradaDefault = new(8, 0, 0);
 
         public AsistenciaService(IConfiguration config)
         {
@@ -42,6 +51,10 @@ namespace RRHHGM.Components.Asistencia
             {
                 await using var con = new SqlConnection(_cs);
                 await con.OpenAsync();
+
+                // Hora de entrada “laboral” (referencia) para marcar tardanza.
+                // Se intenta inferir con el historial del colaborador (modo) y se usa un fallback a 08:00.
+                var horaEntradaLaboral = await InferirHoraEntradaLaboralAsync(con, colabId, cedula);
 
                 // 1) Preferimos rrhh.horario porque ahí están Entrada/Salida en columnas separadas.
                 const string sqlHorario = @"
@@ -77,7 +90,8 @@ WHERE Colaborador_idColaborador = @colabId
                     estado.Marcas.Add(new MarcaAsistenciaDto
                     {
                         FechaHora = hoy.Add(horaEntrada.Value),
-                        Tipo = "Entrada"
+                        Tipo = "Entrada",
+                        Observacion = CalcularObservacionEntrada(hoy.Add(horaEntrada.Value), hoy.Add(horaEntradaLaboral))
                     });
                 }
 
@@ -122,6 +136,12 @@ WHERE a.Colaborador_idColaborador = @colabId
 
                         estado.Marcas.Add(new MarcaAsistenciaDto { FechaHora = hoy.Add(h), Tipo = desc });
 
+                        // Observación de tardanza si es Entrada.
+                        if (movId == 1)
+                        {
+                            estado.Marcas[^1].Observacion = CalcularObservacionEntrada(hoy.Add(h), hoy.Add(horaEntradaLaboral));
+                        }
+
                         if (movId == 1) estado.TieneEntrada = true;
                         if (movId == 2) estado.TieneSalida = true;
                     }
@@ -135,6 +155,68 @@ WHERE a.Colaborador_idColaborador = @colabId
                 // Evita tumbar el circuito de Blazor; la UI quedará vacía si hay fallo.
                 return estado;
             }
+        }
+
+        private static string CalcularObservacionEntrada(DateTime entradaReal, DateTime entradaLaboral)
+        {
+            // Se considera tarde si pasa la tolerancia (10 minutos) después de la hora laboral.
+            return entradaReal.TimeOfDay > (entradaLaboral.TimeOfDay + ToleranciaTardanza)
+                ? "Tarde"
+                : "A tiempo";
+        }
+
+        private static TimeSpan RoundDown(TimeSpan value, TimeSpan step)
+        {
+            if (step <= TimeSpan.Zero) return value;
+            var ticks = value.Ticks / step.Ticks;
+            return new TimeSpan(ticks * step.Ticks);
+        }
+
+        private async Task<TimeSpan> InferirHoraEntradaLaboralAsync(SqlConnection con, int colabId, long cedula)
+        {
+            // Estrategia:
+            // - Se toma el historial de horarios del colaborador.
+            // - Se redondea a bloques de 5 minutos.
+            // - Se usa el valor más repetido como “hora laboral” sugerida.
+            // - Si no hay datos, se usa 08:00.
+
+            const string sql = @"
+SELECT TOP(60) HoraEntrada
+FROM rrhh.horario
+WHERE Colaborador_idColaborador = @colabId
+  AND Colaborador_Persona_Cedula1 = @cedula
+ORDER BY FechaInicio DESC;";
+
+            var buckets = new Dictionary<TimeSpan, int>();
+
+            await using (var cmd = new SqlCommand(sql, con))
+            {
+                cmd.Parameters.Add("@colabId", SqlDbType.Int).Value = colabId;
+                cmd.Parameters.Add("@cedula", SqlDbType.BigInt).Value = cedula;
+
+                await using var rd = await cmd.ExecuteReaderAsync();
+                while (await rd.ReadAsync())
+                {
+                    if (rd.IsDBNull(0)) continue;
+                    var t = (TimeSpan)rd.GetValue(0);
+                    var rounded = RoundDown(t, TimeSpan.FromMinutes(5));
+
+                    // Evita valores raros fuera del horario típico (si existen datos sucios).
+                    // Se considera un rango razonable de 04:00 a 12:00.
+                    if (rounded < new TimeSpan(4, 0, 0) || rounded > new TimeSpan(12, 0, 0))
+                        continue;
+
+                    buckets[rounded] = buckets.TryGetValue(rounded, out var c) ? c + 1 : 1;
+                }
+            }
+
+            if (buckets.Count == 0)
+                return HoraEntradaDefault;
+
+            return buckets
+                .OrderByDescending(kvp => kvp.Value)
+                .ThenBy(kvp => kvp.Key)
+                .First().Key;
         }
 
         public async Task<(bool ok, string? error, EstadoAsistenciaDto? estado)> MarcarEntradaAsync(string username)
@@ -408,7 +490,7 @@ WHERE u.NombreUsuario = @username;";
             await using var rd = await cmd.ExecuteReaderAsync();
             if (!await rd.ReadAsync())
                 return (false, "No se encontró el usuario en la tabla rrhh.usuario.", 0, 0);
-            
+
             if (rd.IsDBNull(0) || rd.IsDBNull(1))
                 return (false, "El usuario no está ligado a un Colaborador (id/cedula).", 0, 0);
 

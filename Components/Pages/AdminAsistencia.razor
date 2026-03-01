@@ -5,6 +5,8 @@
 @using System.Security.Claims
 @inject AuthenticationStateProvider AuthStateProvider
 @inject RRHHGM.Components.Asistencia.AsistenciaService AsistenciaService
+@inject RRHHGM.Components.Auth.AuthService AuthService
+@inject NavigationManager Nav
 
 <PageTitle>Asistencia</PageTitle>
 
@@ -80,6 +82,7 @@
                             <tr>
                                 <th>Fecha/Hora</th>
                                 <th>Tipo</th>
+                                <th>Llegada</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -91,6 +94,18 @@
                                         <span class="asistencia-tag @(m.Tipo.Equals("Entrada", StringComparison.OrdinalIgnoreCase) ? "in" : "out")">
                                             @m.Tipo
                                         </span>
+                                    </td>
+                                    <td>
+                                        @if (m.Tipo.Equals("Entrada", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            <span class="asistencia-tag @((m.Observacion ?? "").Equals("Tarde", StringComparison.OrdinalIgnoreCase) ? "out" : "in")">
+                                                @(m.Observacion ?? "—")
+                                            </span>
+                                        }
+                                        else
+                                        {
+                                            <span>—</span>
+                                        }
                                     </td>
                                 </tr>
                             }
@@ -212,10 +227,11 @@
                 _uiMsgType = "err";
                 _uiMsg = error ?? "No se pudo marcar la salida.";
                 return;
-            }
-
-            _uiMsgType = "ok";
-            _uiMsg = "Salida marcada correctamente.";
+            }            // ✅ Requisito de pruebas: al marcar la salida, el usuario no debe poder usar el sistema.
+            // Se cierra sesión y se redirige al login.
+            await AuthService.LogoutAsync();
+            Nav.NavigateTo("/", replace: true);
+            return;
         }
         catch (Exception ex)
         {
