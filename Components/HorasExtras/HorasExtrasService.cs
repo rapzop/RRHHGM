@@ -608,10 +608,19 @@ WHERE [{_horColabIdCol}] = @colabId
         if (total <= TimeSpan.Zero)
             return (false, 0, "La marca del colaborador es inválida (tiempo trabajado <= 0).");
 
-        // Jornada base: 8 horas.
+        // Regla de negocio:
+        // - Jornada estándar: 8 horas efectivas.
+        // - Si el tiempo total es >= 9h, se asume 1h de almuerzo/descanso (9h presencia = 8h efectivas).
+        // - Extra permitido = max(0, HorasEfectivas - 8h). Se redondea hacia abajo a horas enteras.
         const decimal jornadaBaseHoras = 8m;
         var totalHoras = (decimal)total.TotalMinutes / 60m;
-        var extraHoras = totalHoras - jornadaBaseHoras;
+
+        // Ajuste por almuerzo/descanso cuando aplica.
+        var horasEfectivas = totalHoras;
+        if (horasEfectivas >= 9m)
+            horasEfectivas -= 1m;
+
+        var extraHoras = horasEfectivas - jornadaBaseHoras;
 
         if (extraHoras <= 0m)
             return (false, 0, "Según el tiempo trabajado, ese día no tiene horas extras disponibles.");

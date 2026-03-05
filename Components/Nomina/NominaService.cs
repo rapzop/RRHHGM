@@ -175,6 +175,12 @@ ORDER BY n.FechaPago DESC, n.PeriodoInicio DESC;";
             var diasPeriodo = (fin - inicio).Days + 1;
             if (diasPeriodo <= 0) return (false, "El período es inválido (Fecha final < Fecha inicio).");
 
+            // Regla solicitada por tutor: no permitir calcular planillas de meses pasados.
+            // El sistema está diseñado para calcular planillas dentro del mes actual (mitad y fin de mes).
+            var hoy = DateTime.Today;
+            if (inicio.Year != hoy.Year || inicio.Month != hoy.Month || fin.Year != hoy.Year || fin.Month != hoy.Month)
+                return (false, "No se pueden calcular planillas de meses pasados. Seleccione un período dentro del mes actual.");
+
             await using var con = new SqlConnection(_cs);
             await con.OpenAsync();
 

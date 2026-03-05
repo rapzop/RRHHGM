@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Components.Authorization;
+﻿using System;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
 using RRHHGM.Data;
 
@@ -23,8 +24,8 @@ public sealed class AuthService
         await using var db = await _dbFactory.CreateDbContextAsync();
 
         var user = await db.Usuarios
-            .AsNoTracking()
             .Include(u => u.RolIdrolcolaboradorNavigation)
+            .Include(u => u.Colaborador)
             .FirstOrDefaultAsync(u => u.NombreUsuario == username);
 
         if (user is null)
@@ -33,6 +34,26 @@ public sealed class AuthService
         // Password normal (simple) para proyecto académico
         if (user.Contrasena != password)
             return (false, "Contraseña incorrecta.", null);
+
+        // Restricción por fecha de ingreso y activación automática
+        if (user.Colaborador is null)
+            return (false, "El usuario no tiene un colaborador asociado.", null);
+
+        var hoy = DateOnly.FromDateTime(DateTime.Today);
+        var fechaIngreso = user.Colaborador.FechaIngreso;
+
+        if (fechaIngreso > hoy)
+            return (false, $"Este usuario se habilita el {fechaIngreso:dd/MM/yyyy}.", null);
+
+        var estado = user.Colaborador.Estado;
+        var activo = estado is { Length: > 0 } && estado[0] == (byte)'A';
+
+        // Si ya llegó el día de ingreso y aún está inactivo, se activa automáticamente.
+        if (!activo)
+        {
+            user.Colaborador.Estado = new byte[] { (byte)'A' };
+            await db.SaveChangesAsync();
+        }
 
         var rolNombre = user.RolIdrolcolaboradorNavigation?.NombreRol ?? "Colaborador";
 

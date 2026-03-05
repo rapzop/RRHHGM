@@ -239,10 +239,39 @@ ORDER BY isDistrito;";
         // =========================
         // Acciones
         // =========================
+        /// <summary>
+        /// Pre-validación: valida TODO lo relacionado a Cédula y NombreUsuario (formato + existencia en BD)
+        /// antes de validar el resto de campos del formulario.
+        /// </summary>
+        public async Task<(bool ok, string? error)> ValidarCedulaYUsuarioAsync(long cedula, string nombreUsuario)
+        {
+            var vCed = ValidarCedulaSolo(cedula);
+            if (!vCed.ok) return vCed;
+
+            await using var con = new SqlConnection(_cs);
+            await con.OpenAsync();
+
+            // Primero: existencia de cédula.
+            if (await ExistePersonaAsync(con, tx: null, cedula))
+                return (false, "Ya existe una persona con esa cédula.");
+
+            // Segundo: formato de usuario.
+            var vUsr = ValidarUsuarioSolo(nombreUsuario);
+            if (!vUsr.ok) return vUsr;
+
+            // Tercero: existencia de usuario.
+            if (await ExisteUsuarioAsync(con, tx: null, nombreUsuario))
+                return (false, "Ese nombre de usuario ya existe.");
+
+            return (true, null);
+        }
+
         public async Task<(bool ok, string? error, (int idColaborador, int idUsuario)? ids)> CrearEmpleadoAsync(EmpleadoCreateDto dto)
         {
-            var v = Validar(dto);
-            if (!v.ok) return (false, v.error, null);
+            // Tutor: primero se valida TODO sobre la Cédula, luego TODO sobre el Nombre de usuario,
+            // y solo después se validan el resto de campos.
+            var vCed = ValidarCedulaSolo(dto.Cedula);
+            if (!vCed.ok) return (false, vCed.error, null);
 
             await using var con = new SqlConnection(_cs);
             await con.OpenAsync();
@@ -250,14 +279,22 @@ ORDER BY isDistrito;";
 
             try
             {
-                // 1) Validaciones de existencia
+                // 1) Validaciones de existencia (primero cédula)
                 if (await ExistePersonaAsync(con, (SqlTransaction)tx, dto.Cedula))
                     return (false, "Ya existe una persona con esa cédula.", null);
+
+                // 2) Validaciones de usuario (formato + existencia)
+                var vUsr = ValidarUsuarioSolo(dto.NombreUsuario);
+                if (!vUsr.ok) return (false, vUsr.error, null);
 
                 if (await ExisteUsuarioAsync(con, (SqlTransaction)tx, dto.NombreUsuario))
                     return (false, "Ese nombre de usuario ya existe.", null);
 
-                // 2) Localización (Provincia/Cantón/Distrito) debe venir desde catálogos oficiales
+                // 3) Validar el resto de campos (solo después de Cédula/Usuario)
+                var vResto = ValidarResto(dto);
+                if (!vResto.ok) return (false, vResto.error, null);
+
+                // 3) Localización (Provincia/Cantón/Distrito) debe venir desde catálogos oficiales
                 var distritoId = dto.DistritoId;
                 if (distritoId <= 0)
                     return (false, "Debe seleccionar Provincia/Cantón/Distrito desde el catálogo.", null);
@@ -265,7 +302,7 @@ ORDER BY isDistrito;";
                 if (!await ExisteDistritoAsync(con, (SqlTransaction)tx, distritoId))
                     return (false, "Distrito inválido. Debe seleccionar un valor del catálogo.", null);
 
-                // 3) ids (no identity)
+                // 4) ids (no identity)
                 var idColab = await NextIdAsync(con, (SqlTransaction)tx, "rrhh.colaborador", "idColaborador");
                 var idUsuario = await NextIdAsync(con, (SqlTransaction)tx, "rrhh.usuario", "idusuario");
                 var idDireccion = await NextIdAsync(con, (SqlTransaction)tx, "rrhh.direccion", "idDireccion");
@@ -480,16 +517,36 @@ VALUES
         // =========================
         // Validaciones / helpers
         // =========================
-        private static (bool ok, string? error) Validar(EmpleadoCreateDto dto)
+        private static (bool ok, string? error) ValidarCedulaSolo(long cedula)
         {
-            if (dto.Cedula <= 0) return (false, "Cédula inválida.");
+            if (cedula <= 0) return (false, "Cédula inválida.");
 
             // Cédula: 9 a 12 dígitos y solo números.
-            var cedTxt = dto.Cedula.ToString(CultureInfo.InvariantCulture);
+            var cedTxt = cedula.ToString(CultureInfo.InvariantCulture);
             if (cedTxt.Length < 9 || cedTxt.Length > 12)
                 return (false, "La cédula debe tener entre 9 y 12 dígitos.");
             if (!cedTxt.All(char.IsDigit))
                 return (false, "La cédula solo puede contener números.");
+
+            return (true, null);
+        }
+
+        private static (bool ok, string? error) ValidarUsuarioSolo(string nombreUsuario)
+        {
+            if (string.IsNullOrWhiteSpace(nombreUsuario))
+                return (false, "Nombre de usuario requerido.");
+
+            // Usuario: no permitir caracteres especiales (solo letras y números).
+            var u = nombreUsuario.Trim();
+            if (!RxUsername.IsMatch(u))
+                return (false, "El nombre de usuario no debe contener espacios ni caracteres especiales (solo letras y números).");
+
+            return (true, null);
+        }
+
+        private static (bool ok, string? error) ValidarResto(EmpleadoCreateDto dto)
+        {
+            // NOTA: aquí NO se valida cédula ni nombre de usuario.
 
             if (string.IsNullOrWhiteSpace(dto.Nombre)) return (false, "Nombre es requerido.");
             if (string.IsNullOrWhiteSpace(dto.Apellido1)) return (false, "Apellido 1 es requerido.");
@@ -517,14 +574,9 @@ VALUES
             if (dto.DepartamentoId <= 0) return (false, "Debe seleccionar un departamento.");
             if (dto.PuestoId <= 0) return (false, "Debe seleccionar un puesto.");
 
-            if (string.IsNullOrWhiteSpace(dto.NombreUsuario)) return (false, "Nombre de usuario requerido.");
+            // Contraseña / Rol (después de cédula/usuario)
             if (string.IsNullOrWhiteSpace(dto.Contrasena)) return (false, "Contraseña requerida.");
             if (dto.RolId <= 0) return (false, "Debe seleccionar un rol.");
-
-            // Usuario: no permitir caracteres especiales (solo letras y números).
-            var u = dto.NombreUsuario.Trim();
-            if (!RxUsername.IsMatch(u))
-                return (false, "El nombre de usuario no debe contener espacios ni caracteres especiales (solo letras y números).");
 
             // Correo
             if (string.IsNullOrWhiteSpace(dto.Correo)) return (false, "Correo requerido.");
@@ -551,18 +603,18 @@ VALUES
 
         private static string Norm(string s) => (s ?? string.Empty).Trim();
 
-        private static async Task<bool> ExistePersonaAsync(SqlConnection con, SqlTransaction tx, long cedula)
+        private static async Task<bool> ExistePersonaAsync(SqlConnection con, SqlTransaction? tx, long cedula)
         {
             const string sql = "SELECT COUNT(1) FROM rrhh.persona WHERE Cedula = @c;";
-            await using var cmd = new SqlCommand(sql, con, tx);
+            await using var cmd = tx is null ? new SqlCommand(sql, con) : new SqlCommand(sql, con, tx);
             cmd.Parameters.AddWithValue("@c", cedula);
             return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
         }
 
-        private static async Task<bool> ExisteUsuarioAsync(SqlConnection con, SqlTransaction tx, string username)
+        private static async Task<bool> ExisteUsuarioAsync(SqlConnection con, SqlTransaction? tx, string username)
         {
             const string sql = "SELECT COUNT(1) FROM rrhh.usuario WHERE NombreUsuario = @u;";
-            await using var cmd = new SqlCommand(sql, con, tx);
+            await using var cmd = tx is null ? new SqlCommand(sql, con) : new SqlCommand(sql, con, tx);
             cmd.Parameters.AddWithValue("@u", username.Trim());
             return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
         }
