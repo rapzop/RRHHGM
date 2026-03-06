@@ -16,22 +16,25 @@
     <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;">
         <div>
             <label><b>Periodo inicio</b></label><br />
-            <input type="date" min="@MinMesIso" max="@MaxMesIso" @bind-value="PeriodoInicio" @bind-value:format="yyyy-MM-dd" />
+            <input type="date" @bind-value="PeriodoInicio" @bind-value:format="yyyy-MM-dd" />
         </div>
 
         <div>
             <label><b>Periodo finaliza</b></label><br />
-            <input type="date" min="@MinMesIso" max="@MaxMesIso" @bind-value="PeriodoFinaliza" @bind-value:format="yyyy-MM-dd" />
+            <input type="date" @bind-value="PeriodoFinaliza" @bind-value:format="yyyy-MM-dd" />
         </div>
 
         <div>
             <label><b>Fecha pago</b></label><br />
-            <input type="date" min="@MinMesIso" max="@MaxMesIso" @bind-value="FechaPago" @bind-value:format="yyyy-MM-dd" />
+            <input type="date" @bind-value="FechaPago" @bind-value:format="yyyy-MM-dd" />
         </div>
 
         <label style="display:flex; gap:8px; align-items:center; user-select:none; margin-bottom:2px;">
             <input type="checkbox" @bind="Sobrescribir" />
             <b>Sobrescribir si ya existe</b>
+            <span style="color:#6c757d; font-size:0.9em;">
+                (Útil si cambió horario/asistencia/horas extra)
+            </span>
         </label>
 
         <button class="btn" @onclick="Cargar">Cargar</button>
@@ -134,17 +137,12 @@
 
     private readonly CultureInfo _cr = new("es-CR");
 
-    // Restricción UI: solo permitir seleccionar fechas dentro del mes actual.
-    private readonly DateTime _mesInicio = new(DateTime.Today.Year, DateTime.Today.Month, 1);
-    private readonly DateTime _mesFin = new(DateTime.Today.Year, DateTime.Today.Month, DateTime.DaysInMonth(DateTime.Today.Year, DateTime.Today.Month));
-    private string MinMesIso => _mesInicio.ToString("yyyy-MM-dd");
-    private string MaxMesIso => _mesFin.ToString("yyyy-MM-dd");
-
     private DateTime PeriodoInicio = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
     private DateTime PeriodoFinaliza = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(1).AddDays(-1);
     private DateTime FechaPago = DateTime.Today;
 
-    private bool Sobrescribir;
+    // Recomendado: recalcular si cambió asistencia/horario/horas extra.
+    private bool Sobrescribir = true;
 
     private List<NominaRowDto> Nominas = new();
     private List<NominaRowDto> MisPagos = new();

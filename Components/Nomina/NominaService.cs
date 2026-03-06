@@ -58,6 +58,10 @@ namespace RRHHGM.Components.Nomina
     {
         private readonly string _cs;
 
+        // Columnas reales para rrhh.horesextras (se detectan dinámicamente con sys.columns)
+        private string _heColabIdCol = "Colaborador_idColaborador";
+        private string _heCedulaCol = "Colaborador_Persona_Cedula1";
+
         // Cache de tabla/columna de feriados (se detecta dinámicamente igual que en Vacaciones)
         private (string schema, string table, string dateColumn)? _feriados;
 
@@ -172,17 +176,31 @@ ORDER BY n.FechaPago DESC, n.PeriodoInicio DESC;";
             fin = fin.Date;
             fechaPago = fechaPago.Date;
 
+            // Regla del proyecto (según tutor): no permitir calcular planillas de meses pasados.
+            // El cálculo se realiza únicamente dentro del mes actual (quincena / fin de mes).
+            var hoy = DateTime.Today;
+            if (inicio.Year != hoy.Year || inicio.Month != hoy.Month ||
+                fin.Year != hoy.Year || fin.Month != hoy.Month ||
+                fechaPago.Year != hoy.Year || fechaPago.Month != hoy.Month)
+            {
+                return (false, "Solo se permite calcular planilla dentro del mes actual.");
+            }
+
             var diasPeriodo = (fin - inicio).Days + 1;
             if (diasPeriodo <= 0) return (false, "El período es inválido (Fecha final < Fecha inicio).");
 
-            // Regla solicitada por tutor: no permitir calcular planillas de meses pasados.
-            // El sistema está diseñado para calcular planillas dentro del mes actual (mitad y fin de mes).
-            var hoy = DateTime.Today;
-            if (inicio.Year != hoy.Year || inicio.Month != hoy.Month || fin.Year != hoy.Year || fin.Month != hoy.Month)
-                return (false, "No se pueden calcular planillas de meses pasados. Seleccione un período dentro del mes actual.");
-
             await using var con = new SqlConnection(_cs);
             await con.OpenAsync();
+
+            // Detectar columnas reales de rrhh.horesextras para sumar horas aprobadas
+            try
+            {
+                await DetectarColumnasHorasExtraAsync(con);
+            }
+            catch
+            {
+                // Si falla, se continúa (el monto de horas extra quedará en 0).
+            }
 
             await using var tx = await con.BeginTransactionAsync();
 
@@ -236,8 +254,22 @@ ORDER BY c.idColaborador ASC;";
                         CalcularSalarioBasePorHoras(c.salarioMensual, det.HorasPagadasPorDia),
                         2);
 
-                    // 3) Horas extra (monto). Si no se calcula aún, queda 0.
-                    var horasExtraMonto = 0m;
+                    // 3) Horas extra (monto)
+                    //    Se toma rrhh.horesextras (Estado = 'A') dentro del periodo.
+                    //    Monto = horasAprobadas * tarifaHora * 1.5
+                    var horasExtraAprobadas = 0m;
+                    try
+                    {
+                        horasExtraAprobadas = await GetHorasExtraAprobadasAsync(con, (SqlTransaction)tx, inicio, fin, c.colabId, c.cedula);
+                    }
+                    catch
+                    {
+                        horasExtraAprobadas = 0m;
+                    }
+
+                    var horasExtraMonto = Decimal.Round(
+                        CalcularMontoHorasExtra(c.salarioMensual, inicio.Year, inicio.Month, horasExtraAprobadas),
+                        2);
 
                     var salarioBruto = Decimal.Round(salarioBasePeriodo + horasExtraMonto, 2);
 
@@ -367,6 +399,39 @@ VALUES
             if (salarioBruto <= umbral) return 0m;
 
             return Decimal.Round((salarioBruto - umbral) * tasa, 2);
+        }
+
+        // =========================
+        // Horas extra (monto)
+        // =========================
+
+        private static decimal CalcularMontoHorasExtra(decimal salarioMensual, int year, int month, decimal horasExtraAprobadas)
+        {
+            if (horasExtraAprobadas <= 0m) return 0m;
+            if (salarioMensual <= 0m) return 0m;
+
+            var diasLaborables = ContarDiasLaborablesMes(year, month);
+            if (diasLaborables <= 0) return 0m;
+
+            var horasBaseMes = diasLaborables * 8m;
+            if (horasBaseMes <= 0m) return 0m;
+
+            var tarifaHora = salarioMensual / horasBaseMes;
+            const decimal factorExtra = 1.5m;
+            return horasExtraAprobadas * tarifaHora * factorExtra;
+        }
+
+        private static int ContarDiasLaborablesMes(int year, int month)
+        {
+            var ini = new DateTime(year, month, 1);
+            var fin = ini.AddMonths(1).AddDays(-1);
+            var c = 0;
+            for (var d = ini; d <= fin; d = d.AddDays(1))
+            {
+                if (d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
+                c++;
+            }
+            return c;
         }
 
         // =========================
@@ -661,6 +726,75 @@ VALUES
         }
 
         private static string Quote(string name) => $"[{name.Replace("]", "]]")}]";
+
+        // =========================
+        // Horas Extra: detección de columnas y sumatoria
+        // =========================
+
+        private static byte[] EstadoToDb(string estado)
+        {
+            if (string.IsNullOrWhiteSpace(estado)) estado = "P";
+            var ch = char.ToUpperInvariant(estado[0]);
+            return new[] { (byte)ch };
+        }
+
+        private async Task DetectarColumnasHorasExtraAsync(SqlConnection con)
+        {
+            const string sql = @"
+SELECT c.name
+FROM sys.columns c
+JOIN sys.tables t ON c.object_id = t.object_id
+JOIN sys.schemas s ON t.schema_id = s.schema_id
+WHERE s.name = 'rrhh'
+  AND t.name = 'horesextras'
+ORDER BY c.column_id;";
+
+            var cols = new List<string>();
+            await using (var cmd = new SqlCommand(sql, con))
+            await using (var rd = await cmd.ExecuteReaderAsync())
+            {
+                while (await rd.ReadAsync()) cols.Add(rd.GetString(0));
+            }
+
+            var colabId = cols.FirstOrDefault(c => c.Equals("Colaborador_idColaborador", StringComparison.OrdinalIgnoreCase))
+                         ?? cols.FirstOrDefault(c => c.EndsWith("_idColaborador", StringComparison.OrdinalIgnoreCase))
+                         ?? cols.FirstOrDefault(c => c.Contains("Colaborador", StringComparison.OrdinalIgnoreCase) && c.Contains("id", StringComparison.OrdinalIgnoreCase));
+
+            var cedula = cols.FirstOrDefault(c => c.Equals("Colaborador_Persona_Cedula1", StringComparison.OrdinalIgnoreCase))
+                        ?? cols.FirstOrDefault(c => c.EndsWith("Cedula1", StringComparison.OrdinalIgnoreCase))
+                        ?? cols.FirstOrDefault(c => c.Contains("Cedula", StringComparison.OrdinalIgnoreCase));
+
+            if (!string.IsNullOrWhiteSpace(colabId)) _heColabIdCol = colabId;
+            if (!string.IsNullOrWhiteSpace(cedula)) _heCedulaCol = cedula;
+        }
+
+        private async Task<decimal> GetHorasExtraAprobadasAsync(
+            SqlConnection con,
+            SqlTransaction tx,
+            DateTime ini,
+            DateTime fin,
+            int colabId,
+            long cedula)
+        {
+            var sql = $@"
+SELECT SUM(COALESCE(HorasOtorgadas, 0))
+FROM rrhh.horesextras
+WHERE FechaSolicitud >= @ini AND FechaSolicitud <= @fin
+  AND Estado = @estadoA
+  AND {Quote(_heColabIdCol)} = @colabId
+  AND {Quote(_heCedulaCol)} = @cedula;";
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@ini", ini);
+            cmd.Parameters.AddWithValue("@fin", fin);
+            cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoToDb("A");
+            cmd.Parameters.AddWithValue("@colabId", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+
+            var v = await cmd.ExecuteScalarAsync();
+            if (v == null || v == DBNull.Value) return 0m;
+            return Convert.ToDecimal(v);
+        }
 
         private async Task<Dictionary<DateTime, decimal>> GetHorasHorarioAsync(SqlConnection con, SqlTransaction? tx, int colabId, long cedula, DateTime ini, DateTime fin)
         {

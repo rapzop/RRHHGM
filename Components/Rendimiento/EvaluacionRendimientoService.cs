@@ -13,6 +13,40 @@ public sealed class EvaluacionRendimientoService
 {
     private readonly string _cs;
 
+    // rrhh.asistencia
+    private bool _asisColsResolved;
+    private string _asisColabIdCol = "Colaborador_idColaborador";
+    private string _asisCedulaCol = "Colaborador_Persona_Cedula1";
+    private string _asisFechaCol = "Fecha";
+
+    // rrhh.horario
+    private bool _horColsResolved;
+    private string _horColabIdCol = "Colaborador_idColaborador";
+    private string _horCedulaCol = "Colaborador_Persona_Cedula1";
+    private string _horFechaCol = "FechaInicio";
+    private string _horEntradaCol = "HoraEntrada";
+    private string _horSalidaCol = "HoraSalida";
+
+    // rrhh.permiso
+    private bool _perColsResolved;
+    private string _perColabIdCol = "Colaborador_idColaborador";
+    private string _perCedulaCol = "Colaborador_Persona_Cedula1";
+    private string _perInicioCol = "FechaInicio";
+    private string _perFinCol = "FechaFinaliza";
+    private string _perEstadoCol = "Estado";
+
+    // rrhh.incapacidades
+    private bool _incColsResolved;
+    private string _incColabIdCol = "Colaborador_idColaborador";
+    private string _incCedulaCol = "Colaborador_Persona_Cedula1";
+    private string _incInicioCol = "FechaInicio";
+    private string _incFinCol = "FechaFinaliza";
+    private string _incEstadoCol = "Estado";
+
+    // rrhh.feriados
+    private bool _ferColsResolved;
+    private string _ferDiaCol = "Dia";
+
     // rrhh.usuario (relación usuario->colaborador) puede tener sufijo "1"
     private bool _usrColsResolved;
     private string _usrColabIdCol = "Colaborador_idColaborador1";
@@ -74,6 +108,16 @@ public sealed class EvaluacionRendimientoService
 
         public int ColaboradorId { get; set; }
         public long Cedula { get; set; }
+    }
+
+    public sealed class MetricasPeriodoDto
+    {
+        public int DiasEsperados { get; set; }
+        public int DiasConMarca { get; set; }
+        public decimal PorcenAsistencia { get; set; }
+        public decimal HorasTrabajadas { get; set; }
+        public int Permisos { get; set; }
+        public int Incapacidades { get; set; }
     }
 
     // ======================
@@ -231,6 +275,75 @@ VALUES
         }
     }
 
+    /// <summary>
+    /// Inserta o actualiza (upsert) una evaluación por PK: FechaEvaluacion + ColaboradorId + Cedula.
+    /// Esto evita el error de PK duplicada cuando el usuario recalcula y guarda el mismo día.
+    /// </summary>
+    public async Task<(bool ok, string? error)> UpsertAsync(EvaluacionUpsertDto dto)
+    {
+        try
+        {
+            await using var con = new SqlConnection(_cs);
+            await con.OpenAsync();
+
+            await EnsureEvaluacionColsAsync(con);
+
+            var sql = $@"
+IF EXISTS (
+    SELECT 1
+    FROM rrhh.evaluacionrendimiento
+    WHERE {_evFechaCol} = @fecha
+      AND {_evColabIdCol} = @colabId
+      AND {_evCedulaCol} = @cedula
+)
+BEGIN
+    UPDATE rrhh.evaluacionrendimiento
+    SET Incapacidades = @inc,
+        PorcenAsistencia = @por,
+        CantPermisos = @perm,
+        HorasTrabajadas = @horas,
+        Puntaje = @punt,
+        PeriodoInicio = @pi,
+        Periodofin = @pf
+    WHERE {_evFechaCol} = @fecha
+      AND {_evColabIdCol} = @colabId
+      AND {_evCedulaCol} = @cedula;
+END
+ELSE
+BEGIN
+    INSERT INTO rrhh.evaluacionrendimiento
+    ({_evFechaCol}, Incapacidades, PorcenAsistencia, CantPermisos, HorasTrabajadas, Puntaje, PeriodoInicio, Periodofin, {_evColabIdCol}, {_evCedulaCol})
+    VALUES
+    (@fecha, @inc, @por, @perm, @horas, @punt, @pi, @pf, @colabId, @cedula);
+END;";
+
+            await using var cmd = new SqlCommand(sql, con);
+            cmd.Parameters.Add("@fecha", SqlDbType.Date).Value = dto.FechaEvaluacion.Date;
+            cmd.Parameters.Add("@inc", SqlDbType.Int).Value = dto.Incapacidades;
+
+            AddDecimal(cmd, "@por", dto.PorcenAsistencia, 5, 2);
+            cmd.Parameters.Add("@perm", SqlDbType.Int).Value = dto.CantPermisos;
+            AddDecimal(cmd, "@horas", dto.HorasTrabajadas, 10, 2);
+            AddDecimal(cmd, "@punt", dto.Puntaje, 5, 2);
+
+            cmd.Parameters.Add("@pi", SqlDbType.Date).Value = dto.PeriodoInicio.Date;
+            cmd.Parameters.Add("@pf", SqlDbType.Date).Value = dto.PeriodoFin.Date;
+            cmd.Parameters.Add("@colabId", SqlDbType.Int).Value = dto.ColaboradorId;
+            cmd.Parameters.Add("@cedula", SqlDbType.BigInt).Value = dto.Cedula;
+
+            await cmd.ExecuteNonQueryAsync();
+            return (true, null);
+        }
+        catch (SqlException ex)
+        {
+            return (false, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
     public async Task<(bool ok, string? error)> ActualizarAsync(EvaluacionUpsertDto dto)
     {
         try
@@ -346,6 +459,204 @@ WHERE u.NombreUsuario = @username;";
         }
     }
 
+    /// <summary>
+    /// Calcula métricas del colaborador en un rango de fechas usando datos de módulos:
+    /// - Asistencia (días con marca)
+    /// - Horario (horas efectivas trabajadas; descuenta 1h de almuerzo si el día >= 9h)
+    /// - Permisos aprobados (conteo)
+    /// - Incapacidades aprobadas (días en el rango)
+    /// - Feriados (excluye del cálculo de días esperados)
+    /// </summary>
+    public async Task<(bool ok, string? error, MetricasPeriodoDto data)> GetMetricasPeriodoAsync(
+        int colabId, long cedula, DateTime periodoInicio, DateTime periodoFin)
+    {
+        try
+        {
+            if (colabId <= 0 || cedula <= 0)
+                return (false, "Colaborador inválido.", new MetricasPeriodoDto());
+
+            var pi = periodoInicio.Date;
+            var pf = periodoFin.Date;
+            if (pf < pi)
+                return (false, "El periodo fin no puede ser menor al periodo inicio.", new MetricasPeriodoDto());
+
+            await using var con = new SqlConnection(_cs);
+            await con.OpenAsync();
+
+            await EnsureAsistenciaColsAsync(con);
+            await EnsureHorarioColsAsync(con);
+            await EnsurePermisoColsAsync(con);
+            await EnsureIncapColsAsync(con);
+            await EnsureFeriadosColsAsync(con);
+
+            // 1) Feriados en el rango
+            var feriados = new HashSet<DateTime>();
+            {
+                var sqlFer = $@"SELECT [{_ferDiaCol}] FROM rrhh.feriados WHERE [{_ferDiaCol}] BETWEEN @pi AND @pf;";
+                await using var cmdFer = new SqlCommand(sqlFer, con);
+                cmdFer.Parameters.Add("@pi", SqlDbType.Date).Value = pi;
+                cmdFer.Parameters.Add("@pf", SqlDbType.Date).Value = pf;
+                await using var rd = await cmdFer.ExecuteReaderAsync();
+                while (await rd.ReadAsync())
+                {
+                    if (!rd.IsDBNull(0))
+                        feriados.Add(Convert.ToDateTime(rd.GetValue(0)).Date);
+                }
+            }
+
+            // 2) Días esperados (L-V excluyendo feriados)
+            var diasEsperados = 0;
+            for (var d = pi; d <= pf; d = d.AddDays(1))
+            {
+                var dow = d.DayOfWeek;
+                var esHabil = dow != DayOfWeek.Saturday && dow != DayOfWeek.Sunday;
+                if (esHabil && !feriados.Contains(d.Date))
+                    diasEsperados++;
+            }
+
+            // 3) Días con marca en asistencia
+            int diasConMarca;
+            {
+                var sqlDiasMarca = $@"
+SELECT COUNT(DISTINCT [{_asisFechaCol}])
+FROM rrhh.asistencia
+WHERE [{_asisColabIdCol}] = @colabId
+  AND [{_asisCedulaCol}] = @cedula
+  AND [{_asisFechaCol}] BETWEEN @pi AND @pf;";
+
+                await using var cmd = new SqlCommand(sqlDiasMarca, con);
+                cmd.Parameters.Add("@colabId", SqlDbType.Int).Value = colabId;
+                cmd.Parameters.Add("@cedula", SqlDbType.BigInt).Value = cedula;
+                cmd.Parameters.Add("@pi", SqlDbType.Date).Value = pi;
+                cmd.Parameters.Add("@pf", SqlDbType.Date).Value = pf;
+                var obj = await cmd.ExecuteScalarAsync();
+                diasConMarca = (obj is null || obj == DBNull.Value) ? 0 : Convert.ToInt32(obj);
+            }
+
+            // 4) Horas trabajadas (solo días con marca; descuenta 1h si el total >= 9h)
+            decimal horasTrabajadas;
+            {
+                var sqlHoras = $@"
+;WITH dias AS (
+    SELECT DISTINCT [{_asisFechaCol}] AS Dia
+    FROM rrhh.asistencia
+    WHERE [{_asisColabIdCol}] = @colabId
+      AND [{_asisCedulaCol}] = @cedula
+      AND [{_asisFechaCol}] BETWEEN @pi AND @pf
+),
+hor AS (
+    SELECT
+        CASE
+            WHEN h.[{_horEntradaCol}] IS NULL OR h.[{_horSalidaCol}] IS NULL THEN 0
+            ELSE
+                CASE
+                    -- Si salida < entrada, se asume que cruzó medianoche.
+                    WHEN DATEDIFF(MINUTE, h.[{_horEntradaCol}], h.[{_horSalidaCol}]) < 0
+                        THEN DATEDIFF(MINUTE, h.[{_horEntradaCol}], h.[{_horSalidaCol}]) + 1440
+                    ELSE DATEDIFF(MINUTE, h.[{_horEntradaCol}], h.[{_horSalidaCol}])
+                END
+        END AS MinutosDia
+    FROM rrhh.horario h
+    INNER JOIN dias d ON d.Dia = h.[{_horFechaCol}]
+    WHERE h.[{_horColabIdCol}] = @colabId
+      AND h.[{_horCedulaCol}] = @cedula
+      AND h.[{_horFechaCol}] BETWEEN @pi AND @pf
+)
+SELECT SUM(
+    CASE
+        WHEN MinutosDia >= 540 THEN MinutosDia - 60  -- descuenta 1h si trabajó >= 9h
+        ELSE MinutosDia
+    END
+) AS Minutos
+FROM hor;";
+
+                await using var cmd = new SqlCommand(sqlHoras, con);
+                cmd.Parameters.Add("@colabId", SqlDbType.Int).Value = colabId;
+                cmd.Parameters.Add("@cedula", SqlDbType.BigInt).Value = cedula;
+                cmd.Parameters.Add("@pi", SqlDbType.Date).Value = pi;
+                cmd.Parameters.Add("@pf", SqlDbType.Date).Value = pf;
+
+                var obj = await cmd.ExecuteScalarAsync();
+                var minutos = (obj is null || obj == DBNull.Value) ? 0m : Convert.ToDecimal(obj);
+                horasTrabajadas = Math.Round(minutos / 60m, 2);
+                if (horasTrabajadas < 0m) horasTrabajadas = 0m;
+            }
+
+            // 5) Permisos aprobados (conteo)
+            int permisos;
+            {
+                var sqlPerm = $@"
+SELECT COUNT(1)
+FROM rrhh.permiso p
+WHERE p.[{_perColabIdCol}] = @colabId
+  AND p.[{_perCedulaCol}] = @cedula
+  AND p.[{_perEstadoCol}] = 0x41
+  AND p.[{_perInicioCol}] <= @pf
+  AND p.[{_perFinCol}] >= @pi;";
+
+                await using var cmd = new SqlCommand(sqlPerm, con);
+                cmd.Parameters.Add("@colabId", SqlDbType.Int).Value = colabId;
+                cmd.Parameters.Add("@cedula", SqlDbType.BigInt).Value = cedula;
+                cmd.Parameters.Add("@pi", SqlDbType.Date).Value = pi;
+                cmd.Parameters.Add("@pf", SqlDbType.Date).Value = pf;
+                var obj = await cmd.ExecuteScalarAsync();
+                permisos = (obj is null || obj == DBNull.Value) ? 0 : Convert.ToInt32(obj);
+            }
+
+            // 6) Incapacidades aprobadas (días en el rango)
+            int diasIncapacidad;
+            {
+                var sqlInc = $@"
+SELECT SUM(
+    DATEDIFF(DAY,
+        CASE WHEN i.[{_incInicioCol}] < @pi THEN @pi ELSE i.[{_incInicioCol}] END,
+        CASE WHEN i.[{_incFinCol}] > @pf THEN @pf ELSE i.[{_incFinCol}] END
+    ) + 1
+) AS Dias
+FROM rrhh.incapacidades i
+WHERE i.[{_incColabIdCol}] = @colabId
+  AND i.[{_incCedulaCol}] = @cedula
+  AND i.[{_incEstadoCol}] = 0x41
+  AND i.[{_incInicioCol}] <= @pf
+  AND i.[{_incFinCol}] >= @pi;";
+
+                await using var cmd = new SqlCommand(sqlInc, con);
+                cmd.Parameters.Add("@colabId", SqlDbType.Int).Value = colabId;
+                cmd.Parameters.Add("@cedula", SqlDbType.BigInt).Value = cedula;
+                cmd.Parameters.Add("@pi", SqlDbType.Date).Value = pi;
+                cmd.Parameters.Add("@pf", SqlDbType.Date).Value = pf;
+                var obj = await cmd.ExecuteScalarAsync();
+                diasIncapacidad = (obj is null || obj == DBNull.Value) ? 0 : Convert.ToInt32(obj);
+            }
+
+
+            // 4b) Horas promedio por día (evita números enormes y nunca negativas)
+            var horasPromedio = diasConMarca <= 0
+                ? 0m
+                : Math.Round(horasTrabajadas / diasConMarca, 2);
+            if (horasPromedio < 0m) horasPromedio = 0m;
+            if (horasPromedio > 24m) horasPromedio = 24m;
+
+            var porcen = diasEsperados <= 0
+                            ? 100m
+                            : Math.Round(((decimal)diasConMarca / (decimal)diasEsperados) * 100m, 2);
+
+            return (true, null, new MetricasPeriodoDto
+            {
+                DiasEsperados = diasEsperados,
+                DiasConMarca = diasConMarca,
+                PorcenAsistencia = porcen,
+                HorasTrabajadas = horasPromedio,
+                Permisos = permisos,
+                Incapacidades = diasIncapacidad
+            });
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message, new MetricasPeriodoDto());
+        }
+    }
+
     // ======================
     // Helpers internos
     // ======================
@@ -370,6 +681,74 @@ WHERE u.NombreUsuario = @username;";
             _usrCedulaCol = "Colaborador_Persona_Cedula";
 
         _usrColsResolved = true;
+    }
+
+    private async Task EnsureAsistenciaColsAsync(SqlConnection con)
+    {
+        if (_asisColsResolved) return;
+
+        if (!await ColumnExistsAsync(con, "rrhh", "asistencia", _asisColabIdCol))
+            _asisColabIdCol = "Colaborador_idColaborador1";
+
+        if (!await ColumnExistsAsync(con, "rrhh", "asistencia", _asisCedulaCol))
+            _asisCedulaCol = "Colaborador_Persona_Cedula";
+
+        if (!await ColumnExistsAsync(con, "rrhh", "asistencia", _asisFechaCol))
+            _asisFechaCol = "FechaAsistencia";
+
+        _asisColsResolved = true;
+    }
+
+    private async Task EnsureHorarioColsAsync(SqlConnection con)
+    {
+        if (_horColsResolved) return;
+
+        if (!await ColumnExistsAsync(con, "rrhh", "horario", _horColabIdCol))
+            _horColabIdCol = "Colaborador_idColaborador1";
+
+        if (!await ColumnExistsAsync(con, "rrhh", "horario", _horCedulaCol))
+            _horCedulaCol = "Colaborador_Persona_Cedula";
+
+        if (!await ColumnExistsAsync(con, "rrhh", "horario", _horFechaCol))
+            _horFechaCol = "Fecha";
+
+        _horColsResolved = true;
+    }
+
+    private async Task EnsurePermisoColsAsync(SqlConnection con)
+    {
+        if (_perColsResolved) return;
+
+        if (!await ColumnExistsAsync(con, "rrhh", "permiso", _perColabIdCol))
+            _perColabIdCol = "Colaborador_idColaborador1";
+
+        if (!await ColumnExistsAsync(con, "rrhh", "permiso", _perCedulaCol))
+            _perCedulaCol = "Colaborador_Persona_Cedula";
+
+        _perColsResolved = true;
+    }
+
+    private async Task EnsureIncapColsAsync(SqlConnection con)
+    {
+        if (_incColsResolved) return;
+
+        if (!await ColumnExistsAsync(con, "rrhh", "incapacidades", _incColabIdCol))
+            _incColabIdCol = "Colaborador_idColaborador1";
+
+        if (!await ColumnExistsAsync(con, "rrhh", "incapacidades", _incCedulaCol))
+            _incCedulaCol = "Colaborador_Persona_Cedula";
+
+        _incColsResolved = true;
+    }
+
+    private async Task EnsureFeriadosColsAsync(SqlConnection con)
+    {
+        if (_ferColsResolved) return;
+
+        if (!await ColumnExistsAsync(con, "rrhh", "feriados", _ferDiaCol))
+            _ferDiaCol = "DiaFeriado";
+
+        _ferColsResolved = true;
     }
 
     private async Task EnsureEvaluacionColsAsync(SqlConnection con)

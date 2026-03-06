@@ -4,6 +4,7 @@
 
 @using RRHHGM.Components.Rendimiento
 @using RRHHGM.Components.Notificaciones
+@using System.Linq
 @inject EvaluacionRendimientoService RendimientoService
 @inject NotificacionesService NotificacionesService
 
@@ -32,59 +33,71 @@
         </div>
 
         <div class="rrhh-col-3">
-            <label class="form-label">Fecha evaluación</label>
-            <input type="date" class="form-control" @bind-value="_fechaEval" @bind-value:format="yyyy-MM-dd" />
+            <label class="form-label">Año</label>
+            <select class="form-select" @bind="_anio" @bind:after="OnTrimestreChanged">
+                @foreach (var y in _anios)
+                {
+                    <option value="@y">@y</option>
+                }
+            </select>
         </div>
 
         <div class="rrhh-col-3">
-            <button class="btn-rrhh btn-rrhh-primary" style="width:100%;" type="button" @onclick="Cargar" disabled="@_busy">
-                Cargar
-            </button>
+            <label class="form-label">Trimestre</label>
+            <select class="form-select" @bind="_trimestre" @bind:after="OnTrimestreChanged">
+                @foreach (var t in GetTrimestresDisponibles())
+                {
+                    <option value="@t">@GetTrimestreLabel(t)</option>
+                }
+            </select>
         </div>
     </div>
 </div>
 
 <div class="rrhh-card">
     <div class="rrhh-grid">
-        <div class="rrhh-col-3">
-            <label class="form-label">Periodo inicio</label>
-            <input type="date" class="form-control" @bind-value="_periodoInicio" @bind-value:format="yyyy-MM-dd" />
-        </div>
-
-        <div class="rrhh-col-3">
-            <label class="form-label">Periodo fin</label>
-            <input type="date" class="form-control" @bind-value="_periodoFin" @bind-value:format="yyyy-MM-dd" />
+        <div class="rrhh-col-6">
+            <div class="rrhh-subtle" style="margin-top:6px;">
+                <b>Periodo:</b> @_periodoInicio.ToString("dd/MM/yyyy") - @_periodoFin.ToString("dd/MM/yyyy")
+                <span style="margin-left:12px;"><b>Fecha evaluación:</b> @_fechaEval.ToString("dd/MM/yyyy")</span>
+            </div>
+            <div class="rrhh-subtle" style="margin-top:6px;">El sistema calcula el trimestre automáticamente usando datos de Asistencia/Horario/Permisos/Incapacidades.</div>
+            @if (!_metricasOk)
+            {
+                <div class="rrhh-subtle" style="margin-top:6px; color:#6c757d;">
+                    Nota: para guardar, primero presione <b>Calcular automático</b>.
+                </div>
+            }
         </div>
 
         <div class="rrhh-col-3">
             <label class="form-label">% Asistencia</label>
-            <input type="number" class="form-control" step="0.01" min="0" max="100" @bind="_porcenAsistencia" @oninput="(_) => Recalcular()" />
+            <input type="number" class="form-control" step="0.01" min="0" max="100" @bind="_porcenAsistencia" readonly />
         </div>
 
         <div class="rrhh-col-3">
-            <label class="form-label">Horas trabajadas</label>
-            <input type="number" class="form-control" step="0.01" min="0" @bind="_horasTrabajadas" @oninput="(_) => Recalcular()" />
+            <label class="form-label">Horas promedio (día)</label>
+            <input type="number" class="form-control" step="0.01" min="0" @bind="_horasPromedioDia" readonly />
         </div>
 
         <div class="rrhh-col-3">
             <label class="form-label">Incapacidades</label>
-            <input type="number" class="form-control" min="0" @bind="_incapacidades" @oninput="(_) => Recalcular()" />
+            <input type="number" class="form-control" min="0" @bind="_incapacidades" readonly />
         </div>
 
         <div class="rrhh-col-3">
             <label class="form-label">Permisos</label>
-            <input type="number" class="form-control" min="0" @bind="_cantPermisos" @oninput="(_) => Recalcular()" />
+            <input type="number" class="form-control" min="0" @bind="_cantPermisos" readonly />
         </div>
 
         <div class="rrhh-col-3">
             <label class="form-label">Puntaje</label>
-            <input type="number" class="form-control" step="0.01" min="0" max="100" @bind="_puntaje" />
-            <div class="rrhh-subtle" style="margin-top:6px;">Se puede recalcular o ajustar manualmente.</div>
+            <input type="number" class="form-control" step="0.01" min="0" max="100" @bind="_puntaje" readonly />
         </div>
 
         <div class="rrhh-col-3">
-            <button class="btn-rrhh btn-rrhh-secondary" style="width:100%;" type="button" @onclick="Recalcular" disabled="@_busy">
-                Recalcular
+            <button class="btn-rrhh btn-rrhh-secondary" style="width:100%;" type="button" @onclick="CalcularAutomatico" disabled="@_busy">
+                @(_busy ? "Calculando..." : "Calcular automático")
             </button>
         </div>
 
@@ -96,16 +109,12 @@
         </div>
 
         <div class="rrhh-col-12" style="display:flex; gap:10px; justify-content:flex-end;">
-            <button class="btn-rrhh btn-rrhh-primary" type="button" @onclick="Guardar" disabled="@_busy">
-                @(_editMode ? "Actualizar" : "Guardar")
+            <button class="btn-rrhh btn-rrhh-primary" type="button" @onclick="Guardar" disabled="@(_busy || !_metricasOk)">
+                Guardar
             </button>
 
             <button class="btn-rrhh btn-rrhh-secondary" type="button" @onclick="Limpiar" disabled="@_busy">
                 Limpiar
-            </button>
-
-            <button class="btn-rrhh btn-rrhh-danger" type="button" @onclick="Eliminar" disabled="@(!_editMode || _busy)">
-                Eliminar
             </button>
         </div>
     </div>
@@ -118,17 +127,17 @@
                 <th>Fecha</th>
                 <th>Periodo</th>
                 <th>% Asistencia</th>
-                <th>Horas</th>
+                <th>Horas prom.</th>
                 <th>Permisos</th>
                 <th>Incapacidades</th>
                 <th>Puntaje</th>
-                <th style="width:120px;">Acción</th>
+                <th style="width:120px;">Trimestre</th>
             </tr>
         </thead>
         <tbody>
             @if (_list.Count == 0)
             {
-                <tr><td colspan="8" class="text-muted">Sin evaluaciones para el rango.</td></tr>
+                <tr><td colspan="8" class="text-muted">Sin evaluaciones registradas.</td></tr>
             }
             else
             {
@@ -143,9 +152,7 @@
                         <td>@e.Incapacidades</td>
                         <td><span class="score-pill">@e.Puntaje</span></td>
                         <td>
-                            <button class="btn-rrhh btn-rrhh-secondary" type="button" @onclick="() => Editar(e)" disabled="@_busy">
-                                Editar
-                            </button>
+                            @GetTrimestreLabel(GetTrimestreFromDate(e.PeriodoInicio))
                         </td>
                     </tr>
                 }
@@ -164,18 +171,31 @@
     private int _colabId;
     private long _cedula;
 
-    private bool _editMode;
     private bool _enviarNotif = true;
 
     private DateTime _fechaEval = DateTime.Today;
-    private DateTime _periodoInicio = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime _periodoInicio = new DateTime(DateTime.Today.Year, ((((DateTime.Today.Month - 1) / 3) + 1) - 1) * 3 + 1, 1);
     private DateTime _periodoFin = DateTime.Today;
 
-    private decimal _porcenAsistencia = 100m;
-    private decimal _horasTrabajadas = 160m;
+    private readonly List<int> _anios = new()
+    {
+        DateTime.Today.Year,
+        DateTime.Today.Year - 1,
+        DateTime.Today.Year - 2
+    };
+
+    private int _anio = DateTime.Today.Year;
+    private int _trimestre = ((DateTime.Today.Month - 1) / 3) + 1;
+
+    // Campos calculados (siempre read-only)
+    private decimal _porcenAsistencia = 0m;
+    private decimal _horasPromedioDia = 0m;
     private int _incapacidades = 0;
     private int _cantPermisos = 0;
     private decimal _puntaje = 0m;
+
+    // Evita que se guarde con valores por defecto (y que se “dañe” la evaluación)
+    private bool _metricasOk = false;
 
     private List<EvaluacionRendimientoService.EvaluacionRowDto> _list = new();
 
@@ -186,7 +206,8 @@
         {
             _colabKey = _colaboradores[0].Key;
             ParseColabKey();
-            Recalcular();
+            SetPeriodoPorTrimestre();
+            await CalcularAutomatico();
             await Cargar();
         }
     }
@@ -203,9 +224,59 @@
 
     private async Task OnColabChanged()
     {
+        _metricasOk = false;
         ParseColabKey();
-        LimpiarSoloFormulario();
+        _fechaEval = DateTime.Today;
+
+        SetPeriodoPorTrimestre();
+        await CalcularAutomatico();
         await Cargar();
+    }
+
+    private async Task OnTrimestreChanged()
+    {
+        _metricasOk = false;
+        SetPeriodoPorTrimestre();
+        _fechaEval = DateTime.Today;
+        await CalcularAutomatico();
+    }
+
+    private async Task CalcularAutomatico()
+    {
+        _error = null;
+        _ok = null;
+        _metricasOk = false;
+
+        if (_colabId <= 0 || _cedula <= 0)
+            return;
+
+        if (_periodoFin.Date < _periodoInicio.Date)
+            SetPeriodoPorTrimestre();
+
+        _busy = true;
+        try
+        {
+            _fechaEval = DateTime.Today;
+
+            var (ok, err, data) = await RendimientoService.GetMetricasPeriodoAsync(_colabId, _cedula, _periodoInicio, _periodoFin);
+            if (!ok)
+            {
+                _error = err;
+                return;
+            }
+
+            _porcenAsistencia = data.PorcenAsistencia;
+            _horasPromedioDia = Math.Max(0m, data.HorasTrabajadas);
+            _cantPermisos = Math.Max(0, data.Permisos);
+            _incapacidades = Math.Max(0, data.Incapacidades);
+            Recalcular();
+
+            _metricasOk = true;
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 
     private async Task Cargar()
@@ -228,18 +299,13 @@
 
     private void Recalcular()
     {
-        // Regla simple (académica):
-        // - Asistencia pesa 50 puntos (0..100 => 0..50)
-        // - Horas trabajadas (0..160+) pesa 40 puntos (cap a 160)
-        // - Penaliza permisos/incapacidades hasta 10 puntos
-        var asistencia = Clamp(_porcenAsistencia, 0m, 100m) * 0.50m; // 0..50
-        var horasNorm = Clamp(_horasTrabajadas, 0m, 160m) / 160m;    // 0..1
-        var horas = horasNorm * 40m;                                 // 0..40
+        // Regla simple (fácil de explicar):
+        // - % Asistencia aporta 70 puntos (0..100 => 0..70)
+        // - Horas promedio por día aporta 30 puntos (0..8h => 0..30)
+        var asistenciaPts = Clamp(_porcenAsistencia, 0m, 100m) * 0.70m;
+        var horasPts = (Clamp(_horasPromedioDia, 0m, 8m) / 8m) * 30m;
 
-        var penal = (_cantPermisos * 1m) + (_incapacidades * 2m);
-        penal = Clamp(penal, 0m, 10m);
-
-        _puntaje = Math.Round(Clamp(asistencia + horas - penal, 0m, 100m), 2);
+        _puntaje = Math.Round(Clamp(asistenciaPts + horasPts, 0m, 100m), 2);
     }
 
     private static decimal Clamp(decimal v, decimal min, decimal max)
@@ -256,11 +322,14 @@
             return;
         }
 
-        if (_periodoFin.Date < _periodoInicio.Date)
+        if (!_metricasOk)
         {
-            _error = "El periodo fin no puede ser menor al periodo inicio.";
+            _error = "Primero debe presionar 'Calcular automático' para cargar las métricas del trimestre.";
             return;
         }
+
+        if (_periodoFin.Date < _periodoInicio.Date)
+            SetPeriodoPorTrimestre();
 
         _busy = true;
         try
@@ -269,27 +338,26 @@
             {
                 ColaboradorId = _colabId,
                 Cedula = _cedula,
-                FechaEvaluacion = _fechaEval.Date,
+                FechaEvaluacion = DateTime.Today,
                 PeriodoInicio = _periodoInicio.Date,
                 PeriodoFin = _periodoFin.Date,
                 PorcenAsistencia = _porcenAsistencia,
-                HorasTrabajadas = _horasTrabajadas,
+                HorasTrabajadas = _horasPromedioDia,
                 Incapacidades = _incapacidades,
                 CantPermisos = _cantPermisos,
                 Puntaje = _puntaje
             };
 
-            (bool ok, string? err) res = _editMode
-                ? await RendimientoService.ActualizarAsync(dto)
-                : await RendimientoService.CrearAsync(dto);
+            // Upsert: si ya existe una evaluación hoy para el colaborador, se actualiza; si no, se inserta.
+            var res = await RendimientoService.UpsertAsync(dto);
 
             if (!res.ok)
             {
-                _error = res.err;
+                _error = res.error;
                 return;
             }
 
-            _ok = _editMode ? "Evaluación actualizada." : "Evaluación guardada.";
+            _ok = "Evaluación guardada.";
 
             if (_enviarNotif)
             {
@@ -298,43 +366,10 @@
             }
 
             await Cargar();
-            LimpiarSoloFormulario();
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
 
-    private void Editar(EvaluacionRendimientoService.EvaluacionRowDto e)
-    {
-        _editMode = true;
-
-        _fechaEval = e.FechaEvaluacion.Date;
-        _periodoInicio = e.PeriodoInicio.Date;
-        _periodoFin = e.PeriodoFin.Date;
-
-        _porcenAsistencia = e.PorcenAsistencia;
-        _horasTrabajadas = e.HorasTrabajadas;
-        _incapacidades = e.Incapacidades;
-        _cantPermisos = e.CantPermisos;
-        _puntaje = e.Puntaje;
-    }
-
-    private async Task Eliminar()
-    {
-        _error = null;
-        _ok = null;
-
-        _busy = true;
-        try
-        {
-            var (ok, err) = await RendimientoService.EliminarAsync(_fechaEval.Date, _colabId, _cedula);
-            if (!ok) _error = err;
-            else _ok = "Evaluación eliminada.";
-
-            await Cargar();
-            LimpiarSoloFormulario();
+            // IMPORTANTE:
+            // NO se limpian valores por defecto (100/160), para no sobrescribir una evaluación ya calculada.
+            // Si se desea recalcular, el usuario presiona "Calcular automático".
         }
         finally
         {
@@ -346,21 +381,62 @@
     {
         _error = null;
         _ok = null;
-        LimpiarSoloFormulario();
-    }
 
-    private void LimpiarSoloFormulario()
-    {
-        _editMode = false;
-
+        // Limpia solo la vista, pero NO guarda.
+        _metricasOk = false;
         _fechaEval = DateTime.Today;
-        _periodoInicio = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
-        _periodoFin = DateTime.Today;
+        SetPeriodoPorTrimestre();
 
-        _porcenAsistencia = 100m;
-        _horasTrabajadas = 160m;
+        _porcenAsistencia = 0m;
+        _horasPromedioDia = 0m;
         _incapacidades = 0;
         _cantPermisos = 0;
-        Recalcular();
+        _puntaje = 0m;
     }
+
+    private IEnumerable<int> GetTrimestresDisponibles()
+    {
+        var hoy = DateTime.Today;
+        var currentQ = ((hoy.Month - 1) / 3) + 1;
+
+        if (_anio < hoy.Year)
+            return new[] { 1, 2, 3, 4 };
+
+        // Para el año actual, evita trimestres futuros.
+        return Enumerable.Range(1, currentQ);
+    }
+
+    private void SetPeriodoPorTrimestre()
+    {
+        var inicioMes = ((_trimestre - 1) * 3) + 1;
+        var pi = new DateTime(_anio, inicioMes, 1);
+        var pfTeorico = pi.AddMonths(3).AddDays(-1);
+
+        // Si es el trimestre actual, el fin es HOY (evita contar días futuros).
+        var hoy = DateTime.Today;
+        var currentQ = ((hoy.Month - 1) / 3) + 1;
+        if (_anio == hoy.Year && _trimestre == currentQ)
+            _periodoFin = hoy.Date;
+        else
+            _periodoFin = pfTeorico.Date;
+
+        _periodoInicio = pi.Date;
+
+        // Protección: si por algún motivo el fin quedó antes que el inicio.
+        if (_periodoFin < _periodoInicio)
+            _periodoFin = _periodoInicio;
+    }
+
+    private static int GetTrimestreFromDate(DateTime d)
+        => ((d.Month - 1) / 3) + 1;
+
+    private static string GetTrimestreLabel(int t)
+        => t switch
+        {
+            1 => "T1 (Ene–Mar)",
+            2 => "T2 (Abr–Jun)",
+            3 => "T3 (Jul–Sep)",
+            4 => "T4 (Oct–Dic)",
+            _ => $"T{t}"
+        };
 }
