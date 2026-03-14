@@ -31,35 +31,58 @@ public sealed class AuthService
         if (user is null)
             return (false, "Usuario no encontrado.", null);
 
-        // Password normal (simple) para proyecto académico
+        // Password 
         if (user.Contrasena != password)
             return (false, "Contraseña incorrecta.", null);
 
-        // Restricción por fecha de ingreso y activación automática
-        if (user.Colaborador is null)
-            return (false, "El usuario no tiene un colaborador asociado.", null);
-
-        var hoy = DateOnly.FromDateTime(DateTime.Today);
-        var fechaIngreso = user.Colaborador.FechaIngreso;
-
-        if (fechaIngreso > hoy)
-            return (false, $"Este usuario se habilita el {fechaIngreso:dd/MM/yyyy}.", null);
-
-        var estado = user.Colaborador.Estado;
-        var activo = estado is { Length: > 0 } && estado[0] == (byte)'A';
-
-        // Si ya llegó el día de ingreso y aún está inactivo, se activa automáticamente.
-        if (!activo)
-        {
-            user.Colaborador.Estado = new byte[] { (byte)'A' };
-            await db.SaveChangesAsync();
-        }
-
         var rolNombre = user.RolIdrolcolaboradorNavigation?.NombreRol ?? "Colaborador";
 
-        // SOLO 2 roles: Admin y Colaborador
+        //  roles Admin y Colaborador.
         if (rolNombre.Equals("Supervisor", StringComparison.OrdinalIgnoreCase))
             rolNombre = "Colaborador";
+
+        // Restricción por fecha de ingreso y estado.
+        var colab = user.Colaborador;
+        if (colab is null)
+        {
+            
+            if (!rolNombre.Equals("Admin", StringComparison.OrdinalIgnoreCase))
+                return (false, "El usuario no tiene un colaborador asociado.", null);
+        }
+        else
+        {
+            var hoy = GetHoyCostaRica();
+            var fechaIngreso = colab.FechaIngreso;
+
+            // Si por alguna razón quedó la fecha en default, se fuerza corrección por administración.
+            if (fechaIngreso == default)
+                return (false, "Fecha de ingreso inválida. Corrija la fecha de ingreso del colaborador.", null);
+
+            // No debe poder iniciar sesión antes del día de ingreso.
+            if (fechaIngreso > hoy)
+                return (false, $"Este usuario se habilita el {fechaIngreso:dd/MM/yyyy}.", null);
+
+            // Estado:
+            // - Si está ACTIVO, permite entrar.
+            // - Si está INACTIVO:
+            //      * SOLO se activa automáticamente si HOY es EXACTAMENTE el día de ingreso.
+            //      * Si la fecha de ingreso ya pasó y sigue inactivo  NO se reactiva.
+            var estado = colab.Estado;
+            var activo = estado is { Length: > 0 } && estado[0] == (byte)'A';
+
+            if (!activo)
+            {
+                if (fechaIngreso == hoy)
+                {
+                    colab.Estado = new[] { (byte)'A' };
+                    await db.SaveChangesAsync();
+                }
+                else
+                {
+                    return (false, "Usuario inactivo. Contacte a administración.", null);
+                }
+            }
+        }
 
         await _authStateProvider.SignInAsync(new UserSession
         {
@@ -73,4 +96,20 @@ public sealed class AuthService
     }
 
     public Task LogoutAsync() => _authStateProvider.SignOutAsync();
+
+    private static DateOnly GetHoyCostaRica()
+    {
+        
+        try
+        {
+            var tz = TimeZoneInfo.FindSystemTimeZoneById("Central America Standard Time");
+            var nowCr = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
+            return DateOnly.FromDateTime(nowCr);
+        }
+        catch
+        {
+            // Fallback: usa hora local del servidor.
+            return DateOnly.FromDateTime(DateTime.Now);
+        }
+    }
 }

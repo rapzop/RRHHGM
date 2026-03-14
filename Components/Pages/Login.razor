@@ -59,7 +59,7 @@
     {
         _editContext = new EditContext(_model);
 
-        // ✅ Apenas el usuario escribe, se limpian los errores (queda más “pro”)
+        //  Apenas el usuario escribe, se limpian los errores 
         _editContext.OnFieldChanged += (_, __) =>
         {
             if (_uiErrors.Count > 0)
@@ -83,7 +83,7 @@
         var isValid = _editContext.Validate();
         if (!isValid)
         {
-            // ✅ Required y cualquier validación salen en la MISMA cajita roja
+            //  validaciones salen a misva caja 
             _uiErrors.AddRange(_editContext.GetValidationMessages().Distinct());
             return;
         }
@@ -96,7 +96,7 @@
             return;
         }
 
-        // Respeta returnUrl si existe (siempre local)
+        // Respeta returnUrl si existe 
         var uri = Nav.ToAbsoluteUri(Nav.Uri);
         var q = QueryHelpers.ParseQuery(uri.Query);
         var returnUrl = q.TryGetValue("returnUrl", out var v) ? v.ToString() : null;
@@ -107,7 +107,7 @@
             return;
         }
 
-        // ✅ Solo 2 roles: Admin / Colaborador
+        //  Solo 2 roles: Admin / Colaborador
         if (string.Equals(rol, "Admin", StringComparison.OrdinalIgnoreCase))
         {
             Nav.NavigateTo("/admin", replace: true);

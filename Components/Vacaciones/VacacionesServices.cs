@@ -82,7 +82,7 @@ namespace RRHHGM.Components.Vacaciones
             var (ok, colabId, cedula, error) = await TryGetColaboradorAsync(con, username);
             if (!ok) return (false, error);
 
-            // REGLA: solo 1 solicitud Pendiente por colaborador.
+            // solo 1 solicitud Pendiente por colaborador.
             // Debe esperar Aprobación/Rechazo para poder solicitar nuevamente.
             if (await ExisteSolicitudPendienteAsync(con, colabId, cedula))
                 return (false, "Ya existe una solicitud de vacaciones pendiente. Debe esperar la resolución para poder solicitar nuevamente.");
@@ -92,10 +92,10 @@ namespace RRHHGM.Components.Vacaciones
             if (fechaFin < DateTime.Today)
                 return (false, "No se pueden solicitar vacaciones para días que ya pasaron.");
 
-            // tu validación de rango (si no está, ponla)
+            //validación de rango 
             if (fechaFin < fechaInicio)
                 return (false, "La fecha finaliza no puede ser menor que la fecha inicio.");
-            // 1) Validación de feriados (si existe tabla)
+            // 1) Validación de feriados 
             if (await RangoIncluyeFeriadoAsync(con, fechaInicio, fechaFin))
                 return (false, "No se pueden solicitar vacaciones en días feriados (según la tabla de feriados).");
 

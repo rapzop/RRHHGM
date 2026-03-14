@@ -58,10 +58,6 @@ namespace RRHHGM.Components.Nomina
     {
         private readonly string _cs;
 
-        // Columnas reales para rrhh.horesextras (se detectan dinámicamente con sys.columns)
-        private string _heColabIdCol = "Colaborador_idColaborador";
-        private string _heCedulaCol = "Colaborador_Persona_Cedula1";
-
         // Cache de tabla/columna de feriados (se detecta dinámicamente igual que en Vacaciones)
         private (string schema, string table, string dateColumn)? _feriados;
 
@@ -176,37 +172,22 @@ ORDER BY n.FechaPago DESC, n.PeriodoInicio DESC;";
             fin = fin.Date;
             fechaPago = fechaPago.Date;
 
-            // Regla del proyecto (según tutor): no permitir calcular planillas de meses pasados.
-            // El cálculo se realiza únicamente dentro del mes actual (quincena / fin de mes).
-            var hoy = DateTime.Today;
-            if (inicio.Year != hoy.Year || inicio.Month != hoy.Month ||
-                fin.Year != hoy.Year || fin.Month != hoy.Month ||
-                fechaPago.Year != hoy.Year || fechaPago.Month != hoy.Month)
-            {
-                return (false, "Solo se permite calcular planilla dentro del mes actual.");
-            }
-
             var diasPeriodo = (fin - inicio).Days + 1;
             if (diasPeriodo <= 0) return (false, "El período es inválido (Fecha final < Fecha inicio).");
+         
+            // calcular planillas dentro del mes actual (mitad y fin de mes).
+            var hoy = DateTime.Today;
+            if (inicio.Year != hoy.Year || inicio.Month != hoy.Month || fin.Year != hoy.Year || fin.Month != hoy.Month)
+                return (false, "No se pueden calcular planillas de meses pasados. Seleccione un período dentro del mes actual.");
 
             await using var con = new SqlConnection(_cs);
             await con.OpenAsync();
-
-            // Detectar columnas reales de rrhh.horesextras para sumar horas aprobadas
-            try
-            {
-                await DetectarColumnasHorasExtraAsync(con);
-            }
-            catch
-            {
-                // Si falla, se continúa (el monto de horas extra quedará en 0).
-            }
 
             await using var tx = await con.BeginTransactionAsync();
 
             try
             {
-                // Se filtra solo colaboradores activos. Si en tu BD el activo NO es 0x41, se ajusta aquí.
+                // Se filtra solo colaboradores activos.0x41 valida .
                 var estadoActivo = ESTADO_A;
 
                 const string sqlColabs = @"
@@ -254,28 +235,16 @@ ORDER BY c.idColaborador ASC;";
                         CalcularSalarioBasePorHoras(c.salarioMensual, det.HorasPagadasPorDia),
                         2);
 
-                    // 3) Horas extra (monto)
-                    //    Se toma rrhh.horesextras (Estado = 'A') dentro del periodo.
-                    //    Monto = horasAprobadas * tarifaHora * 1.5
-                    var horasExtraAprobadas = 0m;
-                    try
-                    {
-                        horasExtraAprobadas = await GetHorasExtraAprobadasAsync(con, (SqlTransaction)tx, inicio, fin, c.colabId, c.cedula);
-                    }
-                    catch
-                    {
-                        horasExtraAprobadas = 0m;
-                    }
-
-                    var horasExtraMonto = Decimal.Round(
-                        CalcularMontoHorasExtra(c.salarioMensual, inicio.Year, inicio.Month, horasExtraAprobadas),
-                        2);
+                    // 3) Horas extra (monto). Si no se calcula aún, queda 0.
+                    var horasExtraMonto = 0m;
 
                     var salarioBruto = Decimal.Round(salarioBasePeriodo + horasExtraMonto, 2);
 
                     // 4) Deducciones
                     var ccss = CalcularCcss(salarioBruto);
-                    var renta = CalcularRenta(salarioBruto);
+                    // Renta (impuesto al salario) según tramos oficiales (Hacienda) para 2026,
+                    // ajustada al periodo (quincenal/mensual) mediante “equivalente mensual”.
+                    var renta = CalcularRenta(salarioBruto, inicio, fin);
                     var permisosSinGoce = 0m;
 
                     var deducciones = Decimal.Round(ccss + renta + permisosSinGoce, 2);
@@ -388,50 +357,87 @@ VALUES
             return Decimal.Round(salarioBruto * 0.1067m, 2);
         }
 
-        private static decimal CalcularRenta(decimal salarioBruto)
+        private static decimal CalcularRenta(decimal salarioBrutoPeriodo, DateTime periodoInicio, DateTime periodoFinaliza)
         {
-            // Esta versión deja renta en 0 para salarios bajos
-            // y aplica una retención simple para poder probar el requisito.
-            // Si más adelante se requiere la tabla progresiva oficial, se reemplaza aquí.
-            const decimal umbral = 1466549m;
-            const decimal tasa = 0.21224965m;
+            // Tramos del impuesto al salario (mensual) – periodo fiscal 2026 (Hacienda).
+            // Como el sistema permite planillas quincenales (1–15, 16–fin) o mensuales,
+            // se calcula “equivalente mensual” y luego se prorratea al periodo.
 
-            if (salarioBruto <= umbral) return 0m;
+            var ini = periodoInicio.Date;
+            var fin = periodoFinaliza.Date;
+            if (fin < ini) (ini, fin) = (fin, ini);
 
-            return Decimal.Round((salarioBruto - umbral) * tasa, 2);
-        }
+            var diasPeriodo = (fin - ini).Days + 1;
+            if (diasPeriodo <= 0) diasPeriodo = 1;
 
-        // =========================
-        // Horas extra (monto)
-        // =========================
-
-        private static decimal CalcularMontoHorasExtra(decimal salarioMensual, int year, int month, decimal horasExtraAprobadas)
-        {
-            if (horasExtraAprobadas <= 0m) return 0m;
-            if (salarioMensual <= 0m) return 0m;
-
-            var diasLaborables = ContarDiasLaborablesMes(year, month);
-            if (diasLaborables <= 0) return 0m;
-
-            var horasBaseMes = diasLaborables * 8m;
-            if (horasBaseMes <= 0m) return 0m;
-
-            var tarifaHora = salarioMensual / horasBaseMes;
-            const decimal factorExtra = 1.5m;
-            return horasExtraAprobadas * tarifaHora * factorExtra;
-        }
-
-        private static int ContarDiasLaborablesMes(int year, int month)
-        {
-            var ini = new DateTime(year, month, 1);
-            var fin = ini.AddMonths(1).AddDays(-1);
-            var c = 0;
-            for (var d = ini; d <= fin; d = d.AddDays(1))
+            decimal factor;
+            if (ini.Year == fin.Year && ini.Month == fin.Month)
             {
-                if (d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
-                c++;
+                var diasMes = DateTime.DaysInMonth(ini.Year, ini.Month);
+                factor = diasMes / (decimal)diasPeriodo;
             }
-            return c;
+            else
+            {
+                // Si el rango cruza mes (caso raro en planilla), se usa fallback:
+                // quincenal si es corto; si no, mensual.
+                factor = diasPeriodo <= 16 ? 2m : 1m;
+            }
+
+            // Evita factores < 1 (por ejemplo, si se selecciona un rango mayor a un mes).
+            if (factor < 1m) factor = 1m;
+
+            var salarioMensualEq = salarioBrutoPeriodo * factor;
+            var impuestoMensual = CalcularRentaMensual2026(salarioMensualEq);
+
+            var impuestoPeriodo = impuestoMensual / factor;
+            if (impuestoPeriodo < 0m) impuestoPeriodo = 0m;
+            return Decimal.Round(impuestoPeriodo, 2);
+        }
+
+        private static decimal CalcularRentaMensual2026(decimal salarioMensual)
+        {
+            // Tramos (mensual) 2026:
+            //  - Hasta 918,000: 0%
+            //  - Exceso 918,000 – 1,347,000: 10%
+            //  - Exceso 1,347,000 – 2,364,000: 15%
+            //  - Exceso 2,364,000 – 4,727,000: 20%
+            //  - Exceso sobre 4,727,000: 25%
+
+            const decimal t0 = 918000m;
+            const decimal t1 = 1347000m;
+            const decimal t2 = 2364000m;
+            const decimal t3 = 4727000m;
+
+            if (salarioMensual <= t0) return 0m;
+
+            decimal impuesto = 0m;
+
+            // 10%
+            var base10 = Math.Min(salarioMensual, t1) - t0;
+            if (base10 > 0m) impuesto += base10 * 0.10m;
+
+            // 15%
+            if (salarioMensual > t1)
+            {
+                var base15 = Math.Min(salarioMensual, t2) - t1;
+                if (base15 > 0m) impuesto += base15 * 0.15m;
+            }
+
+            // 20%
+            if (salarioMensual > t2)
+            {
+                var base20 = Math.Min(salarioMensual, t3) - t2;
+                if (base20 > 0m) impuesto += base20 * 0.20m;
+            }
+
+            // 25%
+            if (salarioMensual > t3)
+            {
+                var base25 = salarioMensual - t3;
+                if (base25 > 0m) impuesto += base25 * 0.25m;
+            }
+
+            return impuesto;
         }
 
         // =========================
@@ -727,75 +733,6 @@ VALUES
 
         private static string Quote(string name) => $"[{name.Replace("]", "]]")}]";
 
-        // =========================
-        // Horas Extra: detección de columnas y sumatoria
-        // =========================
-
-        private static byte[] EstadoToDb(string estado)
-        {
-            if (string.IsNullOrWhiteSpace(estado)) estado = "P";
-            var ch = char.ToUpperInvariant(estado[0]);
-            return new[] { (byte)ch };
-        }
-
-        private async Task DetectarColumnasHorasExtraAsync(SqlConnection con)
-        {
-            const string sql = @"
-SELECT c.name
-FROM sys.columns c
-JOIN sys.tables t ON c.object_id = t.object_id
-JOIN sys.schemas s ON t.schema_id = s.schema_id
-WHERE s.name = 'rrhh'
-  AND t.name = 'horesextras'
-ORDER BY c.column_id;";
-
-            var cols = new List<string>();
-            await using (var cmd = new SqlCommand(sql, con))
-            await using (var rd = await cmd.ExecuteReaderAsync())
-            {
-                while (await rd.ReadAsync()) cols.Add(rd.GetString(0));
-            }
-
-            var colabId = cols.FirstOrDefault(c => c.Equals("Colaborador_idColaborador", StringComparison.OrdinalIgnoreCase))
-                         ?? cols.FirstOrDefault(c => c.EndsWith("_idColaborador", StringComparison.OrdinalIgnoreCase))
-                         ?? cols.FirstOrDefault(c => c.Contains("Colaborador", StringComparison.OrdinalIgnoreCase) && c.Contains("id", StringComparison.OrdinalIgnoreCase));
-
-            var cedula = cols.FirstOrDefault(c => c.Equals("Colaborador_Persona_Cedula1", StringComparison.OrdinalIgnoreCase))
-                        ?? cols.FirstOrDefault(c => c.EndsWith("Cedula1", StringComparison.OrdinalIgnoreCase))
-                        ?? cols.FirstOrDefault(c => c.Contains("Cedula", StringComparison.OrdinalIgnoreCase));
-
-            if (!string.IsNullOrWhiteSpace(colabId)) _heColabIdCol = colabId;
-            if (!string.IsNullOrWhiteSpace(cedula)) _heCedulaCol = cedula;
-        }
-
-        private async Task<decimal> GetHorasExtraAprobadasAsync(
-            SqlConnection con,
-            SqlTransaction tx,
-            DateTime ini,
-            DateTime fin,
-            int colabId,
-            long cedula)
-        {
-            var sql = $@"
-SELECT SUM(COALESCE(HorasOtorgadas, 0))
-FROM rrhh.horesextras
-WHERE FechaSolicitud >= @ini AND FechaSolicitud <= @fin
-  AND Estado = @estadoA
-  AND {Quote(_heColabIdCol)} = @colabId
-  AND {Quote(_heCedulaCol)} = @cedula;";
-
-            await using var cmd = new SqlCommand(sql, con, tx);
-            cmd.Parameters.AddWithValue("@ini", ini);
-            cmd.Parameters.AddWithValue("@fin", fin);
-            cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoToDb("A");
-            cmd.Parameters.AddWithValue("@colabId", colabId);
-            cmd.Parameters.AddWithValue("@cedula", cedula);
-
-            var v = await cmd.ExecuteScalarAsync();
-            if (v == null || v == DBNull.Value) return 0m;
-            return Convert.ToDecimal(v);
-        }
-
         private async Task<Dictionary<DateTime, decimal>> GetHorasHorarioAsync(SqlConnection con, SqlTransaction? tx, int colabId, long cedula, DateTime ini, DateTime fin)
         {
             var dict = new Dictionary<DateTime, decimal>();
@@ -999,7 +936,7 @@ WHERE i.Colaborador_idColaborador = @colabId
                 var bruto = Decimal.Round(salarioBase + horasExtras, 2);
 
                 var ccss = CalcularCcss(bruto);
-                var renta = CalcularRenta(bruto);
+                var renta = CalcularRenta(bruto, rd.GetDateTime(6), rd.GetDateTime(7));
 
                 // Se deriva permisos sin goce como "restante" del total guardado.
                 var permisos = Decimal.Round(ded - ccss - renta, 2);
