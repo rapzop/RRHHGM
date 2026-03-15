@@ -174,7 +174,7 @@ ORDER BY n.FechaPago DESC, n.PeriodoInicio DESC;";
 
             var diasPeriodo = (fin - inicio).Days + 1;
             if (diasPeriodo <= 0) return (false, "El período es inválido (Fecha final < Fecha inicio).");
-         
+
             // calcular planillas dentro del mes actual (mitad y fin de mes).
             var hoy = DateTime.Today;
             if (inicio.Year != hoy.Year || inicio.Month != hoy.Month || fin.Year != hoy.Year || fin.Month != hoy.Month)
@@ -235,8 +235,12 @@ ORDER BY c.idColaborador ASC;";
                         CalcularSalarioBasePorHoras(c.salarioMensual, det.HorasPagadasPorDia),
                         2);
 
-                    // 3) Horas extra (monto). Si no se calcula aún, queda 0.
-                    var horasExtraMonto = 0m;
+                    // 3) Horas extra aprobadas.
+                    // Regla de negocio: NO se toman desde horario.
+                    // Solo cuentan solicitudes aprobadas en rrhh.horesextras dentro del período.
+                    var horasExtraMonto = Decimal.Round(
+                        await GetHorasExtraMontoAsync(con, (SqlTransaction)tx, c.colabId, c.cedula, c.salarioMensual, inicio, fin),
+                        2);
 
                     var salarioBruto = Decimal.Round(salarioBasePeriodo + horasExtraMonto, 2);
 
@@ -515,6 +519,78 @@ VALUES
             return total;
         }
 
+        private static decimal CalcularTarifaHora(decimal salarioMensual, DateTime fecha)
+        {
+            var diasMes = CountLaborablesEnMes(fecha.Year, fecha.Month);
+            if (diasMes <= 0) diasMes = 1;
+
+            return salarioMensual / (diasMes * 8m);
+        }
+
+        private static decimal CalcularMontoHoraExtra(decimal salarioMensual, DateTime fecha, decimal horasExtraOtorgadas)
+        {
+            if (horasExtraOtorgadas <= 0m) return 0m;
+
+            // Regla aplicada: hora extra = 1.5 * valor hora ordinaria.
+            var tarifaHora = CalcularTarifaHora(salarioMensual, fecha);
+            return tarifaHora * 1.5m * horasExtraOtorgadas;
+        }
+
+        private async Task<decimal> GetHorasExtraMontoAsync(
+            SqlConnection con,
+            SqlTransaction? tx,
+            int colabId,
+            long cedula,
+            decimal salarioMensual,
+            DateTime ini,
+            DateTime fin)
+        {
+            const string sql = @"
+SELECT
+    he.FechaSolicitud,
+    he.HorasTrabajo,
+    he.HorasOtorgadas,
+    he.MontoHoraExtra
+FROM rrhh.horesextras he
+WHERE he.Colaborador_idColaborador = @colabId
+  AND he.Colaborador_Persona_Cedula1 = @cedula
+  AND CONVERT(date, he.FechaSolicitud) BETWEEN @ini AND @fin
+  AND (he.Estado = @estadoA OR he.Estado = 0x01);";
+
+            decimal total = 0m;
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@colabId", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@ini", ini.Date);
+            cmd.Parameters.AddWithValue("@fin", fin.Date);
+            cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = ESTADO_A;
+
+            await using var rd = await cmd.ExecuteReaderAsync();
+            while (await rd.ReadAsync())
+            {
+                var fecha = rd.GetDateTime(0).Date;
+                var horasTrabajo = rd.IsDBNull(1) ? 0m : Convert.ToDecimal(rd.GetValue(1));
+                var horasOtorgadas = rd.IsDBNull(2) ? 0m : Convert.ToDecimal(rd.GetValue(2));
+                var montoRegistrado = rd.IsDBNull(3) ? 0m : Convert.ToDecimal(rd.GetValue(3));
+
+                var horasAplicables = horasOtorgadas > 0m ? horasOtorgadas : horasTrabajo;
+                if (horasAplicables <= 0m)
+                    continue;
+
+                // Si la tabla ya trae un monto válido, se respeta.
+                // Si no, se calcula dinámicamente para que nómina funcione aunque el módulo de horas extra
+                // todavía no persista MontoHoraExtra.
+                var monto = montoRegistrado > 0m
+                    ? montoRegistrado
+                    : CalcularMontoHoraExtra(salarioMensual, fecha, horasAplicables);
+
+                total += monto;
+            }
+
+            return total;
+        }
+
         private async Task FillDetallesAsync(SqlConnection con, SqlTransaction? tx, List<NominaRowDto> rows)
         {
             if (rows.Count == 0) return;
@@ -733,52 +809,63 @@ VALUES
 
         private static string Quote(string name) => $"[{name.Replace("]", "]]")}]";
 
+
         private async Task<Dictionary<DateTime, decimal>> GetHorasHorarioAsync(SqlConnection con, SqlTransaction? tx, int colabId, long cedula, DateTime ini, DateTime fin)
         {
             var dict = new Dictionary<DateTime, decimal>();
 
+            // Se agrega directamente en SQL por día para evitar que:
+            // - una marca en 0 horas "ensucie" el resultado
+            // - múltiples marcas del mismo día se lean de forma inconsistente
+            // - diferencias de tipos TIME/DateTime en ADO afecten el conteo
             const string sql = @"
-SELECT h.FechaInicio, h.HorasTotales, h.HoraEntrada, h.HoraSalida
-FROM rrhh.horario h
-WHERE h.Colaborador_idColaborador = @colabId
-  AND h.Colaborador_Persona_Cedula1 = @cedula
-  AND h.FechaInicio BETWEEN @ini AND @fin;";
+;WITH marcas AS
+(
+    SELECT
+        CONVERT(date, h.FechaInicio) AS Fecha,
+        CASE
+            WHEN h.HorasTotales IS NOT NULL
+                THEN DATEDIFF(SECOND, CAST('00:00:00' AS time), CAST(h.HorasTotales AS time)) / 3600.0
+            WHEN h.HoraEntrada IS NOT NULL
+             AND h.HoraSalida IS NOT NULL
+             AND CAST(h.HoraSalida AS time) > CAST(h.HoraEntrada AS time)
+                THEN DATEDIFF(SECOND, CAST(h.HoraEntrada AS time), CAST(h.HoraSalida AS time)) / 3600.0
+            ELSE 0.0
+        END AS HorasMarca
+    FROM rrhh.horario h
+    WHERE h.Colaborador_idColaborador = @colabId
+      AND h.Colaborador_Persona_Cedula1 = @cedula
+      AND CONVERT(date, h.FechaInicio) BETWEEN @ini AND @fin
+)
+SELECT
+    m.Fecha,
+    CAST(
+        CASE
+            WHEN SUM(CASE WHEN m.HorasMarca > 0 THEN m.HorasMarca ELSE 0 END) > 8.0
+                THEN 8.0
+            ELSE SUM(CASE WHEN m.HorasMarca > 0 THEN m.HorasMarca ELSE 0 END)
+        END
+    AS decimal(10,2)) AS HorasDia
+FROM marcas m
+GROUP BY m.Fecha
+ORDER BY m.Fecha;";
 
             await using var cmd = new SqlCommand(sql, con, tx);
             cmd.Parameters.AddWithValue("@colabId", colabId);
             cmd.Parameters.AddWithValue("@cedula", cedula);
-            cmd.Parameters.AddWithValue("@ini", ini);
-            cmd.Parameters.AddWithValue("@fin", fin);
+            cmd.Parameters.Add("@ini", SqlDbType.Date).Value = ini.Date;
+            cmd.Parameters.Add("@fin", SqlDbType.Date).Value = fin.Date;
 
             await using var rd = await cmd.ExecuteReaderAsync();
             while (await rd.ReadAsync())
             {
                 var fecha = rd.GetDateTime(0).Date;
-                decimal horas = 0m;
-
-                // 1) Preferir HorasTotales si existe
-                if (!rd.IsDBNull(1))
-                {
-                    if (rd.GetValue(1) is TimeSpan ts)
-                        horas = (decimal)ts.TotalHours;
-                    else
-                        horas = Convert.ToDecimal(rd.GetValue(1));
-                }
-                else
-                {
-                    // 2) Fallback: calcular con HoraEntrada y HoraSalida
-                    if (!rd.IsDBNull(2) && !rd.IsDBNull(3)
-                        && rd.GetValue(2) is TimeSpan he
-                        && rd.GetValue(3) is TimeSpan hs)
-                    {
-                        var diff = hs - he;
-                        if (diff.TotalHours > 0)
-                            horas = (decimal)diff.TotalHours;
-                    }
-                }
+                var horas = rd.IsDBNull(1) ? 0m : Convert.ToDecimal(rd.GetValue(1));
 
                 horas = Decimal.Round(Cap8(horas), 2);
-                dict[fecha] = horas;
+
+                if (horas > 0m)
+                    dict[fecha] = horas;
             }
 
             return dict;

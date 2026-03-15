@@ -76,7 +76,7 @@ namespace RRHHGM.Components.Usuarios
     {
         // Para proyecto académico: salario mínimo fijo (ajustable en código/config si se requiere).
         private const decimal SALARIO_MINIMO = 250000m;
-        private const decimal SALARIO_MAXIMO = 2000000m;
+        private const decimal SALARIO_MAXIMO = 4000000m;
 
         // Username: solo letras y números (sin espacios ni caracteres especiales)
         private static readonly Regex RxUsername = new("^[A-Za-z0-9]+$", RegexOptions.Compiled);
