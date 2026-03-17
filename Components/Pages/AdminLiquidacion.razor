@@ -7,17 +7,20 @@
 @inject LiquidacionService LiquidacionService
 
 <h3>Liquidación</h3>
-<p>Calcula un estimado de liquidación (preaviso, cesantía, aguinaldo proporcional y vacaciones pendientes) y guarda el <b>monto total</b> en la BD.</p>
+<p>
+    Calcula la liquidación con el detalle del último período trabajado, vacaciones disponibles,
+    horas extra, permisos, incapacidades, CCSS y renta.
+</p>
 
 <div class="card" style="padding:16px; margin-bottom:16px;">
     <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;">
-        <div style="min-width:320px;">
-            <label><b>Colaborador</b></label><br />
-            <select @bind="SelectedKey" style="min-width:320px;">
+        <div style="min-width:340px;">
+            <label><b>Colaborador activo</b></label><br />
+            <select value="@SelectedKey" @onchange="OnColaboradorChanged" style="min-width:340px;">
                 <option value="">-- Seleccionar --</option>
                 @foreach (var c in Colabs)
                 {
-                    <option value="@Key(c)">@($"{c.IdColaborador} | {c.Cedula} | {c.NombreCompleto} ({c.EstadoTexto})")</option>
+                    <option value="@Key(c)">@($"{c.IdColaborador} | {c.Cedula} | {c.NombreCompleto}")</option>
                 }
             </select>
         </div>
@@ -34,22 +37,20 @@
 
         <div>
             <label><b>Fecha liquidación</b></label><br />
-            <input type="date" @bind-value="FechaLiquidacion" @bind-value:format="yyyy-MM-dd" />
+            <input type="date" value="@FechaLiquidacion.ToString("yyyy-MM-dd")" @onchange="OnFechaLiquidacionChanged" />
         </div>
 
         <div>
-            <label><b>Vacaciones pendientes (días)</b></label><br />
-            <input type="number" min="0" step="1" @bind="VacacionesDias" style="width:120px;" />
+            <label><b>Vacaciones pendientes (auto)</b></label><br />
+            <input type="number" min="0" step="1" @bind="VacacionesDias" style="width:120px;" readonly="readonly"/>
+            <div style="font-size:12px; color:#555; margin-top:4px;">
+                Disponibles al corte: <b>@VacacionesDisponibles</b>
+            </div>
         </div>
 
         <label style="display:flex; gap:8px; align-items:center; user-select:none; margin-bottom:2px;">
             <input type="checkbox" @bind="IncluyePreaviso" />
             <b>Incluir preaviso</b>
-        </label>
-
-        <label style="display:flex; gap:8px; align-items:center; user-select:none; margin-bottom:2px;">
-            <input type="checkbox" @bind="IncluyeCesantia" />
-            <b>Incluir cesantía</b>
         </label>
 
         <label style="display:flex; gap:8px; align-items:center; user-select:none; margin-bottom:2px;">
@@ -74,7 +75,7 @@
 @if (Calculo is not null)
 {
     <div class="card" style="padding:16px; margin-bottom:16px;">
-        <h4 style="margin-top:0;">Detalle del cálculo</h4>
+        <h4 style="margin-top:0;">Resumen de liquidación</h4>
 
         <div style="display:flex; flex-wrap:wrap; gap:16px;">
             <div style="min-width:320px;">
@@ -85,11 +86,66 @@
                 <div><b>Tipo:</b> @Calculo.TipoDescripcion</div>
             </div>
 
-            <div style="min-width:320px;">
+            <div style="min-width:340px;">
                 <div><b>Promedio mensual (últimos 6 meses):</b> ₡ @N2(Calculo.PromedioMensual6m)</div>
-                <div><b>Salario diario (promedio/30):</b> ₡ @N6(Calculo.SalarioDiario)</div>
+                <div><b>Salario diario (promedio / 30):</b> ₡ @N6(Calculo.SalarioDiario)</div>
+                <div><b>Vacaciones disponibles:</b> @Calculo.VacacionesDisponibles</div>
+                <div><b>Vacaciones aplicadas:</b> @Calculo.VacacionesDias</div>
             </div>
         </div>
+    </div>
+
+    <div class="card" style="padding:16px; margin-bottom:16px;">
+        <h4 style="margin-top:0;">Detalle del último período (tipo nómina)</h4>
+
+        <div style="overflow:auto; margin-top:12px;">
+            <table class="nomina-table">
+                <thead>
+                    <tr>
+                        <th>Periodo</th>
+                        <th class="num">Horas trabajadas</th>
+                        <th class="num">Horas pagadas</th>
+                        <th class="center">Días trabajados</th>
+                        <th class="center">Faltas</th>
+                        <th class="center">Incap. CG</th>
+                        <th class="center">Incap. SG</th>
+                        <th class="center">Perm. CG</th>
+                        <th class="center">Perm. SG</th>
+                        <th class="num">Salario Base ₡</th>
+                        <th class="num">Horas Extra ₡</th>
+                        <th class="num">Salario Bruto ₡</th>
+                        <th class="num">CCSS ₡</th>
+                        <th class="num">Renta ₡</th>
+                        <th class="num">Deducciones ₡</th>
+                        <th class="num">Salario Neto ₡</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>@D(Calculo.NominaDetalle.PeriodoInicio) - @D(Calculo.NominaDetalle.PeriodoFinaliza)</td>
+                        <td class="num">@N2(Calculo.NominaDetalle.HorasTrabajadas)</td>
+                        <td class="num">@N2(Calculo.NominaDetalle.HorasPagadas)</td>
+                        <td class="center">@Calculo.NominaDetalle.DiasTrabajados</td>
+                        <td class="center">@Calculo.NominaDetalle.DiasFaltados</td>
+                        <td class="center">@Calculo.NominaDetalle.DiasIncapConGoce</td>
+                        <td class="center">@Calculo.NominaDetalle.DiasIncapSinGoce</td>
+                        <td class="center">@Calculo.NominaDetalle.DiasPermisoConGoce</td>
+                        <td class="center">@Calculo.NominaDetalle.DiasPermisoSinGoce</td>
+                        <td class="num">@N2(Calculo.NominaDetalle.SalarioBasePeriodo)</td>
+                        <td class="num">@N2(Calculo.NominaDetalle.HorasExtrasMonto)</td>
+                        <td class="num">@N2(Calculo.NominaDetalle.SalarioBruto)</td>
+                        <td class="num">@N2(Calculo.NominaDetalle.Ccss)</td>
+                        <td class="num">@N2(Calculo.NominaDetalle.Renta)</td>
+                        <td class="num">@N2(Calculo.NominaDetalle.Deducciones)</td>
+                        <td class="num"><b>@N2(Calculo.NominaDetalle.SalarioNeto)</b></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card" style="padding:16px; margin-bottom:16px;">
+        <h4 style="margin-top:0;">Rubros de liquidación</h4>
 
         <div style="overflow:auto; margin-top:12px;">
             <table class="nomina-table">
@@ -101,6 +157,11 @@
                     </tr>
                 </thead>
                 <tbody>
+                    <tr>
+                        <td>Salario pendiente del último período</td>
+                        <td class="center">@Calculo.NominaDetalle.DiasTrabajados</td>
+                        <td class="num">@N2(Calculo.MontoNominaPendiente)</td>
+                    </tr>
                     <tr>
                         <td>Preaviso</td>
                         <td class="center">@Calculo.PreavisoDias</td>
@@ -168,25 +229,24 @@
 
     private List<ColaboradorLiteDto> Colabs = new();
     private List<TipoLiquidacionDto> Tipos = new();
+    private List<LiquidacionHistDto> Historial = new();
 
     private string? SelectedKey;
     private int TipoId;
     private DateTime FechaLiquidacion = DateTime.Today;
+    private int VacacionesDisponibles;
     private int VacacionesDias;
     private bool IncluyePreaviso = true;
-    private bool IncluyeCesantia = true;
     private bool Sobrescribir;
 
     private LiquidacionCalculoDto? Calculo;
-    private List<LiquidacionHistDto> Historial = new();
-
     private string? MsgError;
     private string? MsgOk;
 
     protected override async Task OnInitializedAsync()
     {
         Tipos = await LiquidacionService.GetTiposAsync();
-        Colabs = await LiquidacionService.GetColaboradoresAsync(incluirInactivos: true);
+        Colabs = await LiquidacionService.GetColaboradoresAsync(incluirInactivos: false);
 
         if (Tipos.Count > 0)
             TipoId = Tipos[0].Id;
@@ -208,6 +268,44 @@
     private string N2(decimal v) => v.ToString("N2", _cr);
     private string N6(decimal v) => v.ToString("N6", _cr);
 
+    private async Task OnColaboradorChanged(ChangeEventArgs e)
+    {
+        SelectedKey = e.Value?.ToString();
+        Calculo = null;
+        MsgError = null;
+        MsgOk = null;
+
+        var k = ParseKey(SelectedKey);
+        if (k is null)
+        {
+            VacacionesDisponibles = 0;
+            VacacionesDias = 0;
+            Historial = new();
+            return;
+        }
+
+        VacacionesDisponibles = await LiquidacionService.GetVacacionesDisponiblesAsync(k.Value.colabId, k.Value.cedula, FechaLiquidacion);
+        VacacionesDias = VacacionesDisponibles;
+        Historial = await LiquidacionService.GetHistorialAsync(k.Value.colabId, k.Value.cedula);
+    }
+
+    private async Task OnFechaLiquidacionChanged(ChangeEventArgs e)
+    {
+        if (DateTime.TryParse(e.Value?.ToString(), out var fecha))
+            FechaLiquidacion = fecha.Date;
+
+        Calculo = null;
+        MsgError = null;
+        MsgOk = null;
+
+        var k = ParseKey(SelectedKey);
+        if (k is null)
+            return;
+
+        VacacionesDisponibles = await LiquidacionService.GetVacacionesDisponiblesAsync(k.Value.colabId, k.Value.cedula, FechaLiquidacion);
+        VacacionesDias = VacacionesDisponibles;
+    }
+
     private async Task Calcular()
     {
         MsgError = null;
@@ -217,7 +315,7 @@
         var k = ParseKey(SelectedKey);
         if (k is null)
         {
-            MsgError = "Debe seleccionar un colaborador.";
+            MsgError = "Debe seleccionar un colaborador activo.";
             return;
         }
 
@@ -228,15 +326,17 @@
             FechaLiquidacion,
             VacacionesDias,
             IncluyePreaviso,
-            IncluyeCesantia);
+            true);
 
-        if (!ok)
+        if (!ok || dto is null)
         {
             MsgError = error;
             return;
         }
 
         Calculo = dto;
+        VacacionesDisponibles = dto.VacacionesDisponibles;
+        VacacionesDias = dto.VacacionesDias;
         Historial = await LiquidacionService.GetHistorialAsync(k.Value.colabId, k.Value.cedula);
     }
 
@@ -258,7 +358,8 @@
             return;
         }
 
-        MsgOk = "Liquidación guardada correctamente.";
+        MsgOk = "Liquidación guardada correctamente. El colaborador fue desactivado.";
         Historial = await LiquidacionService.GetHistorialAsync(Calculo.ColaboradorId, Calculo.Cedula);
+        Colabs = await LiquidacionService.GetColaboradoresAsync(incluirInactivos: false);
     }
 }

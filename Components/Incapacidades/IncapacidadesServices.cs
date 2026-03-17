@@ -447,6 +447,7 @@ ORDER BY Descripcion;
             {
                 await using var con = new SqlConnection(_connectionString);
                 await con.OpenAsync();
+                await using var tx = await con.BeginTransactionAsync();
 
                 var sql = @"
 UPDATE rrhh.incapacidades
@@ -455,22 +456,119 @@ WHERE Colaborador_idColaborador = @colabId
   AND Colaborador_Persona_Cedula1 = @cedula
   AND fechaInicio = @ini;
 ";
-                await using var cmd = new SqlCommand(sql, con);
-                cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = nuevoEstado;
-                cmd.Parameters.AddWithValue("@colabId", colabId);
-                cmd.Parameters.AddWithValue("@cedula", cedula);
-                cmd.Parameters.AddWithValue("@ini", fechaInicio.Date);
+                await using (var cmd = new SqlCommand(sql, con, (SqlTransaction)tx))
+                {
+                    cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = nuevoEstado;
+                    cmd.Parameters.AddWithValue("@colabId", colabId);
+                    cmd.Parameters.AddWithValue("@cedula", cedula);
+                    cmd.Parameters.AddWithValue("@ini", fechaInicio.Date);
 
-                var rows = await cmd.ExecuteNonQueryAsync();
-                if (rows <= 0)
-                    return (false, "No se actualizó el estado (no se encontró el registro).");
+                    var rows = await cmd.ExecuteNonQueryAsync();
+                    if (rows <= 0)
+                        return (false, "No se actualizó el estado (no se encontró el registro).");
+                }
 
+                if (nuevoEstado.Length > 0 && nuevoEstado[0] == 0x41)
+                {
+                    var rango = await GetRangoIncapacidadAsync(con, (SqlTransaction)tx, colabId, cedula, fechaInicio.Date);
+                    if (!rango.ok)
+                    {
+                        await tx.RollbackAsync();
+                        return (false, rango.error ?? "No se pudo obtener el rango de la incapacidad.");
+                    }
+
+                    await AnularPermisosSolapadosAsync(con, (SqlTransaction)tx, colabId, cedula, rango.ini, rango.fin);
+                    await AnularVacacionesSolapadasAsync(con, (SqlTransaction)tx, colabId, cedula, rango.ini, rango.fin);
+                }
+
+                await tx.CommitAsync();
                 return (true, null);
             }
             catch (Exception ex)
             {
                 return (false, ex.Message);
             }
+        }
+
+        private static async Task<(bool ok, DateTime ini, DateTime fin, string? error)> GetRangoIncapacidadAsync(
+            SqlConnection con,
+            SqlTransaction tx,
+            int colabId,
+            string cedula,
+            DateTime fechaInicio)
+        {
+            const string sql = @"
+SELECT TOP (1) fechaInicio, fechaFinaliza
+FROM rrhh.incapacidades
+WHERE Colaborador_idColaborador = @colabId
+  AND Colaborador_Persona_Cedula1 = @cedula
+  AND fechaInicio = @ini;";
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@colabId", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@ini", fechaInicio.Date);
+
+            await using var rd = await cmd.ExecuteReaderAsync();
+            if (!await rd.ReadAsync())
+                return (false, DateTime.MinValue, DateTime.MinValue, "No se encontró la incapacidad aprobada.");
+
+            return (true, Convert.ToDateTime(rd.GetValue(0)).Date, Convert.ToDateTime(rd.GetValue(1)).Date, null);
+        }
+
+        private static async Task AnularPermisosSolapadosAsync(
+            SqlConnection con,
+            SqlTransaction tx,
+            int colabId,
+            string cedula,
+            DateTime fechaInicio,
+            DateTime fechaFinaliza)
+        {
+            const string sql = @"
+UPDATE rrhh.permiso
+SET Estado = @rechazado
+WHERE Colaborador_idColaborador = @colabId
+  AND Colaborador_Persona_Cedula1 = @cedula
+  AND FechaInicio <= @fin
+  AND FechaFinaliza >= @ini
+  AND (Estado = @aprobado OR Estado = 0x01);";
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.Add("@rechazado", SqlDbType.Binary, 1).Value = ESTADO_R;
+            cmd.Parameters.Add("@aprobado", SqlDbType.Binary, 1).Value = ESTADO_A;
+            cmd.Parameters.AddWithValue("@colabId", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@ini", fechaInicio.Date);
+            cmd.Parameters.AddWithValue("@fin", fechaFinaliza.Date);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        private static async Task AnularVacacionesSolapadasAsync(
+            SqlConnection con,
+            SqlTransaction tx,
+            int colabId,
+            string cedula,
+            DateTime fechaInicio,
+            DateTime fechaFinaliza)
+        {
+            const string sql = @"
+UPDATE rrhh.vacaciones
+SET Estado = @rechazado,
+    FechaResolucion = GETDATE()
+WHERE Colaborador_idColaborador = @colabId
+  AND Colaborador_Persona_Cedula = @cedula
+  AND fechaInicio <= @fin
+  AND FechaFin >= @ini
+  AND (Estado = @aprobado OR Estado = 0x01);";
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.Add("@rechazado", SqlDbType.Binary, 1).Value = ESTADO_R;
+            cmd.Parameters.Add("@aprobado", SqlDbType.Binary, 1).Value = ESTADO_A;
+            cmd.Parameters.AddWithValue("@colabId", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@ini", fechaInicio.Date);
+            cmd.Parameters.AddWithValue("@fin", fechaFinaliza.Date);
+            await cmd.ExecuteNonQueryAsync();
         }
 
         private static byte[]? ParseEstadoFiltro(string estado)

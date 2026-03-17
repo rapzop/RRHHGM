@@ -358,7 +358,7 @@ VALUES
         private static decimal CalcularCcss(decimal salarioBruto)
         {
             // Se usa 10.67% (ejemplo: 450,000 -> 48,015)
-            return Decimal.Round(salarioBruto * 0.1067m, 2);
+            return Decimal.Round(salarioBruto * 0.1083m, 2);
         }
 
         private static decimal CalcularRenta(decimal salarioBrutoPeriodo, DateTime periodoInicio, DateTime periodoFinaliza)
@@ -629,10 +629,13 @@ WHERE he.Colaborador_idColaborador = @colabId
             // 2) Horario: fecha -> horas trabajadas
             var horasPorDia = await GetHorasHorarioAsync(con, tx, colabId, cedula, ini, fin);
 
-            // 3) Permisos aprobados: por día (horas) y full day
+            // 3) Vacaciones aprobadas
+            var vacaciones = await GetVacacionesAsync(con, tx, colabId, cedula, ini, fin);
+
+            // 4) Permisos aprobados: por día (horas) y full day
             var permisos = await GetPermisosAsync(con, tx, colabId, cedula, ini, fin);
 
-            // 4) Incapacidades aprobadas (con/sin goce)
+            // 5) Incapacidades aprobadas (con/sin goce)
             var incaps = await GetIncapacidadesAsync(con, tx, colabId, cedula, ini, fin);
 
             for (var d = ini; d <= fin; d = d.AddDays(1))
@@ -667,6 +670,14 @@ WHERE he.Colaborador_idColaborador = @colabId
                     det.DiasIncapSinGoce++;
                     det.HorasPagadasPorDia[day] = 0m;
                     // Incapacidad sin goce: no se paga.
+                    continue;
+                }
+
+                if (vacaciones.Contains(day))
+                {
+                    // La incapacidad ya tuvo prioridad por el continue anterior.
+                    det.HorasPagadas += 8m;
+                    det.HorasPagadasPorDia[day] = 8m;
                     continue;
                 }
 
@@ -869,6 +880,43 @@ ORDER BY m.Fecha;";
             }
 
             return dict;
+        }
+
+        private async Task<HashSet<DateTime>> GetVacacionesAsync(
+            SqlConnection con, SqlTransaction? tx, int colabId, long cedula, DateTime ini, DateTime fin)
+        {
+            var set = new HashSet<DateTime>();
+
+            const string sql = @"
+SELECT v.FechaInicio, v.FechaFin
+FROM rrhh.vacaciones v
+WHERE v.Colaborador_idColaborador = @colabId
+  AND v.Colaborador_Persona_Cedula = @cedula
+  AND (v.Estado = @estadoA OR v.Estado = 0x01)
+  AND v.FechaInicio <= @fin
+  AND v.FechaFin >= @ini;";
+
+            await using var cmd = new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@colabId", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@ini", ini.Date);
+            cmd.Parameters.AddWithValue("@fin", fin.Date);
+            cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = ESTADO_A;
+
+            await using var rd = await cmd.ExecuteReaderAsync();
+            while (await rd.ReadAsync())
+            {
+                var f1 = rd.GetDateTime(0).Date;
+                var f2 = rd.GetDateTime(1).Date;
+                for (var d = f1; d <= f2; d = d.AddDays(1))
+                {
+                    if (d < ini || d > fin) continue;
+                    if (!EsLaborable(d)) continue;
+                    set.Add(d);
+                }
+            }
+
+            return set;
         }
 
         private async Task<Dictionary<DateTime, (bool fullDayConGoce, bool fullDaySinGoce, decimal horasConGoce, decimal horasSinGoce)>> GetPermisosAsync(

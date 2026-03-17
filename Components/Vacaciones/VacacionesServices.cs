@@ -99,10 +99,19 @@ namespace RRHHGM.Components.Vacaciones
             if (await RangoIncluyeFeriadoAsync(con, fechaInicio, fechaFin))
                 return (false, "No se pueden solicitar vacaciones en días feriados (según la tabla de feriados).");
 
+            if (await ExisteIncapacidadActivaTraslapadaAsync(con, colabId, cedula, fechaInicio, fechaFin))
+                return (false, "No se pueden solicitar vacaciones porque existe una incapacidad en ese mismo período.");
+
             // 2) Días a descontar: solo lunes a viernes
             var cantidad = ContarDiasHabiles(fechaInicio, fechaFin);
             if (cantidad <= 0)
                 return (false, "El rango seleccionado no contiene días hábiles (lunes a viernes).");
+
+            // 3) No permitir reintentar exactamente el mismo rango si ya existe en BD.
+            // La PK real de rrhh.vacaciones es (fechaInicio, FechaFin, Colaborador_idColaborador, Colaborador_Persona_Cedula).
+            // Si se vuelve a intentar exactamente el mismo rango, SQL lanza PK duplicada; aquí devolvemos un mensaje claro.
+            if (await ExisteSolicitudExactaAsync(con, colabId, cedula, fechaInicio, fechaFin))
+                return (false, "Ya existe una solicitud de vacaciones registrada exactamente para ese rango de fechas.");
 
             // 3) No permitir traslapes con solicitudes activas (Pendiente o Aprobado)
             if (await ExisteTraslapeActivoAsync(con, colabId, cedula, fechaInicio, fechaFin))
@@ -321,11 +330,15 @@ namespace RRHHGM.Components.Vacaciones
                 if (await ExisteTraslapeAprobadoAsync(con, tx, key, solicitud.Value, key.FechaInicio.Date, fechaFin))
                     return (false, "No se puede aprobar: la solicitud se traslapa con otras vacaciones aprobadas.");
 
-                // Revalida saldo en la fecha de inicio (por si hubo aprobaciones previas)
-                var saldoEnInicio = await GetSaldoAsync(con, tx, key.ColaboradorId, key.Cedula, key.FechaInicio.Date);
+                if (await ExisteIncapacidadActivaTraslapadaAsync(con, tx, key.ColaboradorId, key.Cedula, key.FechaInicio.Date, fechaFin))
+                    return (false, "No se puede aprobar la solicitud porque existe una incapacidad en ese mismo período.");
 
-                if (saldoEnInicio < cantidad)
-                    return (false, "No hay saldo suficiente para aprobar esta solicitud.");
+                // Revalida saldo con corte al día de hoy.
+                // No se deben proyectar meses futuros solo porque la vacación es para una fecha posterior.
+                var saldoActual = await GetSaldoAsync(con, tx, key.ColaboradorId, key.Cedula, DateTime.Today);
+
+                if (saldoActual < cantidad)
+                    return (false, "No hay saldo suficiente para aprobar esta solicitud con el saldo actual del colaborador.");
 
                 string upd =
                     "UPDATE rrhh.vacaciones " +
@@ -347,11 +360,12 @@ namespace RRHHGM.Components.Vacaciones
                         return (false, "No se pudo aprobar la solicitud (no se encontró el registro exacto).");
                 }
 
-                // Notificación (fuera de lo crítico)
+                tx.Commit();
+
+                // Notificación fuera de la transacción.
                 await TryInsertNotificacionAsync(con, key.ColaboradorId, key.Cedula,
                     $"Solicitud de vacaciones APROBADA: {key.FechaInicio:dd/MM/yyyy} a {fechaFin:dd/MM/yyyy} ({cantidad} días).");
 
-                tx.Commit();
                 return (true, null);
             }
             catch (Exception ex)
@@ -394,10 +408,11 @@ namespace RRHHGM.Components.Vacaciones
                         return (false, "No se pudo rechazar la solicitud (no se encontró el registro exacto).");
                 }
 
+                tx.Commit();
+
                 await TryInsertNotificacionAsync(con, key.ColaboradorId, key.Cedula,
                     $"Solicitud de vacaciones RECHAZADA: {key.FechaInicio:dd/MM/yyyy}.");
 
-                tx.Commit();
                 return (true, null);
             }
             catch (Exception ex)
@@ -465,26 +480,38 @@ namespace RRHHGM.Components.Vacaciones
 
         private static int CalcularDiasAcumulados(DateTime fechaIngreso, DateTime fechaCorte)
         {
-            // REGLA (según tu tutor):
-            // - 1 día por mes COMPLETO trabajado.
+            // REGLA AJUSTADA:
+            // - 1 día por cada mes trabajado del AÑO ACTUAL.
+            // - No se proyectan meses futuros.
+            // - El mes actual sí cuenta.
+            // - Si el empleado ingresó después del día 1, el mes de ingreso no cuenta.
             // - Máximo 12 por año.
-            // - No se acumula de un año a otro (cada 1 de enero vuelve a 0).
+
+            fechaIngreso = fechaIngreso.Date;
+            fechaCorte = fechaCorte.Date;
 
             if (fechaCorte < fechaIngreso)
                 return 0;
 
-            // Se calcula SOLO dentro del año del corte.
-            var yearStart = new DateTime(fechaCorte.Year, 1, 1);
-            var ini = (fechaIngreso.Date < yearStart) ? yearStart : fechaIngreso.Date;
-            var fin = fechaCorte.Date;
+            int primerMesQueCuenta;
 
-            if (fin < ini)
+            if (fechaIngreso.Year < fechaCorte.Year)
+            {
+                primerMesQueCuenta = 1;
+            }
+            else if (fechaIngreso.Year == fechaCorte.Year)
+            {
+                primerMesQueCuenta = fechaIngreso.Day == 1
+                    ? fechaIngreso.Month
+                    : fechaIngreso.Month + 1;
+            }
+            else
+            {
                 return 0;
+            }
 
-            // Meses completos entre ini..fin.
-            var meses = (fin.Year - ini.Year) * 12 + (fin.Month - ini.Month);
-            if (fin.Day < ini.Day)
-                meses -= 1;
+            var ultimoMesQueCuenta = fechaCorte.Month;
+            var meses = ultimoMesQueCuenta - primerMesQueCuenta + 1;
 
             if (meses < 0) meses = 0;
             if (meses > 12) meses = 12;
@@ -507,39 +534,51 @@ namespace RRHHGM.Components.Vacaciones
             return count;
         }
 
-        private async Task<int> GetDiasUsadosAprobadosAsync(SqlConnection con, int colabId, long cedula, DateTime hastaFecha)
+        private async Task<int> GetDiasUsadosAprobadosAsync(SqlConnection con, int colabId, long cedula, DateTime fechaCorte)
         {
-            // Aprobado puede estar como 'A' o 0x01
+            // IMPORTANTE:
+            // El saldo visible y aprobable debe descontar TODAS las vacaciones APROBADAS
+            // del mismo año de corte, aunque la fecha de disfrute todavía no haya llegado.
+            // Ejemplo: si hoy es marzo y ya aprobaron vacaciones para abril, ese día ya debe
+            // restarse del saldo disponible mostrado al colaborador.
+            var y0 = new DateTime(fechaCorte.Year, 1, 1);
+            var y1 = y0.AddYears(1);
+
             string sql =
-                "SELECT COALESCE(SUM(CantidadDias),0) " +
-                "FROM rrhh.vacaciones " +
-                "WHERE Colaborador_idColaborador = @id AND Colaborador_Persona_Cedula = @cedula " +
-                "AND fechaInicio <= @hasta " +
-                "AND (Estado = @estadoA OR Estado = 0x01);";
+                "SELECT COALESCE(SUM(v.CantidadDias),0) " +
+                "FROM rrhh.vacaciones v " +
+                "WHERE v.Colaborador_idColaborador = @id AND v.Colaborador_Persona_Cedula = @cedula " +
+                "AND v.fechaInicio >= @y0 AND v.fechaInicio < @y1 " +
+                "AND (v.Estado = @estadoA OR v.Estado = 0x01);";
 
             await using var cmd = new SqlCommand(sql, con);
             cmd.Parameters.AddWithValue("@id", colabId);
             cmd.Parameters.AddWithValue("@cedula", cedula);
-            cmd.Parameters.AddWithValue("@hasta", hastaFecha.Date);
+            cmd.Parameters.AddWithValue("@y0", y0);
+            cmd.Parameters.AddWithValue("@y1", y1);
             cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoA_Char;
 
             var obj = await cmd.ExecuteScalarAsync();
             return Convert.ToInt32(obj);
         }
 
-        private async Task<int> GetDiasUsadosAprobadosAsync(SqlConnection con, SqlTransaction tx, int colabId, long cedula, DateTime hastaFecha)
+        private async Task<int> GetDiasUsadosAprobadosAsync(SqlConnection con, SqlTransaction tx, int colabId, long cedula, DateTime fechaCorte)
         {
+            var y0 = new DateTime(fechaCorte.Year, 1, 1);
+            var y1 = y0.AddYears(1);
+
             string sql =
-                "SELECT COALESCE(SUM(CantidadDias),0) " +
-                "FROM rrhh.vacaciones " +
-                "WHERE Colaborador_idColaborador = @id AND Colaborador_Persona_Cedula = @cedula " +
-                "AND fechaInicio <= @hasta " +
-                "AND (Estado = @estadoA OR Estado = 0x01);";
+                "SELECT COALESCE(SUM(v.CantidadDias),0) " +
+                "FROM rrhh.vacaciones v " +
+                "WHERE v.Colaborador_idColaborador = @id AND v.Colaborador_Persona_Cedula = @cedula " +
+                "AND v.fechaInicio >= @y0 AND v.fechaInicio < @y1 " +
+                "AND (v.Estado = @estadoA OR v.Estado = 0x01);";
 
             await using var cmd = new SqlCommand(sql, con, tx);
             cmd.Parameters.AddWithValue("@id", colabId);
             cmd.Parameters.AddWithValue("@cedula", cedula);
-            cmd.Parameters.AddWithValue("@hasta", hastaFecha.Date);
+            cmd.Parameters.AddWithValue("@y0", y0);
+            cmd.Parameters.AddWithValue("@y1", y1);
             cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoA_Char;
 
             var obj = await cmd.ExecuteScalarAsync();
@@ -613,6 +652,26 @@ namespace RRHHGM.Components.Vacaciones
             cmd.Parameters.AddWithValue("@ini", ini.Date);
             cmd.Parameters.AddWithValue("@fin", fin.Date);
             cmd.Parameters.Add("@estadoR", SqlDbType.Binary, 1).Value = EstadoR_Char;
+
+            var obj = await cmd.ExecuteScalarAsync();
+            return obj is not null && obj is not DBNull;
+        }
+
+        private async Task<bool> ExisteSolicitudExactaAsync(SqlConnection con, int colabId, long cedula, DateTime ini, DateTime fin)
+        {
+            const string sql = @"
+SELECT TOP 1 1
+FROM rrhh.vacaciones v
+WHERE v.Colaborador_idColaborador = @id
+  AND v.Colaborador_Persona_Cedula = @cedula
+  AND v.fechaInicio = @ini
+  AND v.FechaFin = @fin;";
+
+            await using var cmd = new SqlCommand(sql, con);
+            cmd.Parameters.AddWithValue("@id", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@ini", ini.Date);
+            cmd.Parameters.AddWithValue("@fin", fin.Date);
 
             var obj = await cmd.ExecuteScalarAsync();
             return obj is not null && obj is not DBNull;
@@ -785,6 +844,43 @@ WHERE v.Colaborador_idColaborador = @id
         }
 
         private static string Quote(string name) => $"[{name.Replace("]", "]]")}]";
+
+        private static async Task<bool> ExisteIncapacidadActivaTraslapadaAsync(
+            SqlConnection con,
+            int colabId,
+            long cedula,
+            DateTime fechaInicio,
+            DateTime fechaFin)
+            => await ExisteIncapacidadActivaTraslapadaAsync(con, null, colabId, cedula, fechaInicio, fechaFin);
+
+        private static async Task<bool> ExisteIncapacidadActivaTraslapadaAsync(
+            SqlConnection con,
+            SqlTransaction? tx,
+            int colabId,
+            long cedula,
+            DateTime fechaInicio,
+            DateTime fechaFin)
+        {
+            const string sql = @"
+SELECT TOP (1) 1
+FROM rrhh.incapacidades i
+WHERE i.Colaborador_idColaborador = @id
+  AND i.Colaborador_Persona_Cedula1 = @cedula
+  AND i.fechaInicio <= @fin
+  AND i.fechaFinaliza >= @ini
+  AND ((i.Estado = @estadoP OR i.Estado = 0x00) OR (i.Estado = @estadoA OR i.Estado = 0x01));";
+
+            await using var cmd = tx is null ? new SqlCommand(sql, con) : new SqlCommand(sql, con, tx);
+            cmd.Parameters.AddWithValue("@id", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@ini", fechaInicio.Date);
+            cmd.Parameters.AddWithValue("@fin", fechaFin.Date);
+            cmd.Parameters.Add("@estadoP", SqlDbType.Binary, 1).Value = EstadoP_Char;
+            cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoA_Char;
+
+            var res = await cmd.ExecuteScalarAsync();
+            return res is not null;
+        }
 
         private static char? NormalizeEstadoFiltro(string? estadoFiltro)
         {

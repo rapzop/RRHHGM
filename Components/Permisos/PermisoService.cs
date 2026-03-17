@@ -234,6 +234,9 @@ namespace RRHHGM.Components.Permisos
                     hora = TimeSpan.Zero;
                 }
 
+                if (await ExisteIncapacidadActivaTraslapadaAsync(con, colabId, cedula, fechaInicio.Date, fechaFinaliza.Date))
+                    return (false, "No se puede solicitar el permiso porque existe una incapacidad en ese mismo período.");
+
                 const string ins =
                     "INSERT INTO rrhh.permiso " +
                     "(FechaInicio, FechaFinaliza, FechaSolicitud, DiasPermiso, HoraPermiso, Estado, ConGoceSalarial, " +
@@ -278,6 +281,9 @@ namespace RRHHGM.Components.Permisos
             {
                 await using var con = new SqlConnection(_cs);
                 await con.OpenAsync();
+
+                if (nuevoEstado == 'A' && await ExisteIncapacidadActivaTraslapadaAsync(con, key.ColaboradorId, key.Cedula, key.FechaInicio.Date, key.FechaFinaliza.Date))
+                    return (false, "No se puede aprobar el permiso porque existe una incapacidad en ese mismo período.");
 
                 const string sql =
                     "UPDATE rrhh.permiso SET Estado = @estado " +
@@ -450,6 +456,34 @@ namespace RRHHGM.Components.Permisos
             if (s is "TODOS") return null;
 
             return null;
+        }
+
+        private static async Task<bool> ExisteIncapacidadActivaTraslapadaAsync(
+            SqlConnection con,
+            int colabId,
+            long cedula,
+            DateTime fechaInicio,
+            DateTime fechaFinaliza)
+        {
+            const string sql = @"
+SELECT TOP (1) 1
+FROM rrhh.incapacidades i
+WHERE i.Colaborador_idColaborador = @colabId
+  AND i.Colaborador_Persona_Cedula1 = @cedula
+  AND i.fechaInicio <= @fin
+  AND i.fechaFinaliza >= @ini
+  AND (i.Estado = @estadoP OR i.Estado = @estadoA OR i.Estado = 0x00 OR i.Estado = 0x01);";
+
+            await using var cmd = new SqlCommand(sql, con);
+            cmd.Parameters.AddWithValue("@colabId", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@ini", fechaInicio.Date);
+            cmd.Parameters.AddWithValue("@fin", fechaFinaliza.Date);
+            cmd.Parameters.Add("@estadoP", SqlDbType.Binary, 1).Value = CharToBinary1('P');
+            cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = CharToBinary1('A');
+
+            var res = await cmd.ExecuteScalarAsync();
+            return res is not null;
         }
 
         private static byte[] CharToBinary1(char c) => new[] { (byte)c };

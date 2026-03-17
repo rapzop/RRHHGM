@@ -97,15 +97,15 @@
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Teléfono</label>
                             <input class="form-control" inputmode="numeric" @bind="Nuevo.Telefono" maxlength="8"
-                                   pattern="^\d{8}$"
-                                   title="Debe tener exactamente 8 números" @oninput="OnTelefonoInput" />
+                                   pattern="^[245678]\d{7}$"
+                                   title="Debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8" @oninput="OnTelefonoInput" />
                         </div>
 
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Teléfono emergencia</label>
                             <input class="form-control" inputmode="numeric" @bind="Nuevo.TelefonoEmergencia" maxlength="8"
-                                   pattern="^\d{8}$"
-                                   title="Debe tener exactamente 8 números" @oninput="OnTelefonoEmergenciaInput" />
+                                   pattern="^[245678]\d{7}$"
+                                   title="Debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8" @oninput="OnTelefonoEmergenciaInput" />
                         </div>
 
                         <div class="col-12 col-md-6">
@@ -241,12 +241,12 @@
 
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Contraseña</label>
-                            <input class="form-control" type="password" @bind="Nuevo.Contrasena" />
+                            <input class="form-control" type="password" minlength="6" @bind="Nuevo.Contrasena" />
                         </div>
 
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-bold">Confirmar</label>
-                            <input class="form-control" type="password" @bind="Confirmar" />
+                            <input class="form-control" type="password" minlength="6" @bind="Confirmar" />
                         </div>
                     </div>
 
@@ -272,7 +272,7 @@
             </div>
             <div class="col-12 col-md-4">
                 <label class="form-label fw-bold">Nueva contraseña</label>
-                <input class="form-control" type="password" @bind="ResetPass" />
+                <input class="form-control" type="password" minlength="6" @bind="ResetPass" />
             </div>
             <div class="col-12 col-md-4">
                 <button class="btn btn-primary w-100" @onclick="ResetPassword">Actualizar</button>
@@ -420,28 +420,68 @@
             Nuevo.Cedula = n;
     }
 
+    private static bool TelefonoFormatoValido(string? telefono)
+        => System.Text.RegularExpressions.Regex.IsMatch(telefono ?? string.Empty, @"^[245678]\d{7}$");
+
+    private void LimpiarMensajeTelefonoSiCorresponde()
+    {
+        if (MsgError is null) return;
+
+        if (MsgError.Contains("teléfono", StringComparison.OrdinalIgnoreCase) ||
+            MsgError.Contains("emergencia", StringComparison.OrdinalIgnoreCase))
+        {
+            MsgError = null;
+        }
+    }
+
+    private void ValidarTelefonosEnPantalla()
+    {
+        var telefono = (Nuevo.Telefono ?? string.Empty).Trim();
+        var telefonoEmergencia = (Nuevo.TelefonoEmergencia ?? string.Empty).Trim();
+
+        if (string.IsNullOrEmpty(telefono) && string.IsNullOrEmpty(telefonoEmergencia))
+        {
+            LimpiarMensajeTelefonoSiCorresponde();
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(telefono) && !TelefonoFormatoValido(telefono))
+        {
+            MsgError = "El teléfono debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8.";
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(telefonoEmergencia) && !TelefonoFormatoValido(telefonoEmergencia))
+        {
+            MsgError = "El teléfono de emergencia debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8.";
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(telefono) && !string.IsNullOrEmpty(telefonoEmergencia) && telefono == telefonoEmergencia)
+        {
+            MsgError = "El teléfono y el teléfono de emergencia no pueden ser iguales.";
+            return;
+        }
+
+        LimpiarMensajeTelefonoSiCorresponde();
+    }
+
     private void OnTelefonoInput(ChangeEventArgs e)
     {
         var txt = (e.Value?.ToString() ?? string.Empty);
         txt = new string(txt.Where(char.IsDigit).ToArray());
+        if (txt.Length > 8) txt = txt[..8];
         Nuevo.Telefono = txt;
-        if (!System.Text.RegularExpressions.Regex.IsMatch(Nuevo.Telefono ?? "", @"^\d{8}$"))
-        {
-            MsgError = "El teléfono debe tener exactamente 8 números.";
-            return;
-        }
+        ValidarTelefonosEnPantalla();
     }
 
     private void OnTelefonoEmergenciaInput(ChangeEventArgs e)
     {
         var txt = (e.Value?.ToString() ?? string.Empty);
         txt = new string(txt.Where(char.IsDigit).ToArray());
+        if (txt.Length > 8) txt = txt[..8];
         Nuevo.TelefonoEmergencia = txt;
-        if (!System.Text.RegularExpressions.Regex.IsMatch(Nuevo.TelefonoEmergencia ?? "", @"^\d{8}$"))
-        {
-            MsgError = "El teléfono de emergencia debe tener exactamente 8 números.";
-            return;
-        }
+        ValidarTelefonosEnPantalla();
     }
 
     private static string QuitarDigitos(string s) => new string((s ?? string.Empty).Where(ch => !char.IsDigit(ch)).ToArray());
@@ -479,6 +519,30 @@
         if (!pre.ok)
         {
             MsgError = pre.error;
+            return;
+        }
+
+        if ((Nuevo.Contrasena ?? string.Empty).Trim().Length < 6)
+        {
+            MsgError = "La contraseña debe tener al menos 6 caracteres.";
+            return;
+        }
+
+        if (!TelefonoFormatoValido(Nuevo.Telefono))
+        {
+            MsgError = "El teléfono debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8.";
+            return;
+        }
+
+        if (!TelefonoFormatoValido(Nuevo.TelefonoEmergencia))
+        {
+            MsgError = "El teléfono de emergencia debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8.";
+            return;
+        }
+
+        if (string.Equals((Nuevo.Telefono ?? string.Empty).Trim(), (Nuevo.TelefonoEmergencia ?? string.Empty).Trim(), StringComparison.Ordinal))
+        {
+            MsgError = "El teléfono y el teléfono de emergencia no pueden ser iguales.";
             return;
         }
 
@@ -527,6 +591,18 @@
     {
         MsgError = null;
         MsgOk = null;
+
+        if (string.IsNullOrWhiteSpace(ResetUser) || string.IsNullOrWhiteSpace(ResetPass))
+        {
+            MsgError = "Debe indicar usuario y nueva contraseña.";
+            return;
+        }
+
+        if (ResetPass.Trim().Length < 6)
+        {
+            MsgError = "La nueva contraseña debe tener al menos 6 caracteres.";
+            return;
+        }
 
         var (ok, err) = await UsuariosService.ResetPasswordAsync(ResetUser, ResetPass);
         if (!ok)
