@@ -208,34 +208,36 @@ namespace RRHHGM.Components.Permisos
 
                 if (horas.HasValue)
                 {
-                    // Por horas: DiasPermiso guarda la cantidad de horas, HoraPermiso guarda el inicio.
                     if (!horaPermiso.HasValue)
                         return (false, "Debe indicar la hora de inicio para permisos por horas.");
 
-                    cantidad = Math.Max(1, horas.Value);
-                    hora = horaPermiso.Value;
+                    if (horas.Value < 1 || horas.Value > 12)
+                        return (false, "La cantidad de horas debe estar entre 1 y 12.");
 
-                    // normalmente una fecha única
+                    cantidad = horas.Value;
+                    hora = horaPermiso.Value;
                     fechaInicio = fechaInicio.Date;
                     fechaFinaliza = fechaInicio;
+
+                    if (hora < new TimeSpan(8, 0, 0) || hora > new TimeSpan(17, 0, 0))
+                        return (false, "La hora de inicio debe estar entre 08:00 y 17:00.");
                 }
                 else
                 {
-                    // Por días
                     var ini = fechaInicio.Date;
                     var fin = fechaFinaliza.Date;
-                    if (fin < ini) (ini, fin) = (fin, ini);
+
+                    if (fin < ini)
+                        return (false, "La fecha final no puede ser menor que la fecha inicial.");
 
                     cantidad = (int)(fin - ini).TotalDays + 1;
                     fechaInicio = ini;
                     fechaFinaliza = fin;
-
-                    // BD NOT NULL: para permisos por día se guarda 00:00
                     hora = TimeSpan.Zero;
                 }
 
-                if (await ExisteIncapacidadActivaTraslapadaAsync(con, colabId, cedula, fechaInicio.Date, fechaFinaliza.Date))
-                    return (false, "No se puede solicitar el permiso porque existe una incapacidad en ese mismo período.");
+                if (await ExistePermisoDuplicadoAsync(con, colabId, cedula, fechaInicio, fechaFinaliza, tipoPermisoId))
+                    return (false, "Ya existe una solicitud de permiso para ese mismo rango de fechas y tipo.");
 
                 const string ins =
                     "INSERT INTO rrhh.permiso " +
@@ -249,10 +251,8 @@ namespace RRHHGM.Components.Permisos
                 cmd.Parameters.AddWithValue("@sol", sol);
                 cmd.Parameters.AddWithValue("@cant", cantidad);
                 cmd.Parameters.Add("@hora", SqlDbType.Time).Value = hora;
-
-                cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = CharToBinary1('P'); // Pendiente
+                cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = CharToBinary1('P');
                 cmd.Parameters.Add("@goce", SqlDbType.Binary, 1).Value = CharToBinary1(conGoceSalarial ? 'S' : 'N');
-
                 cmd.Parameters.AddWithValue("@tipo", tipoPermisoId);
                 cmd.Parameters.AddWithValue("@colabId", colabId);
                 cmd.Parameters.AddWithValue("@cedula", cedula);
@@ -263,10 +263,45 @@ namespace RRHHGM.Components.Permisos
 
                 return (true, null);
             }
+            catch (SqlException ex) when (ex.Number == 2627 || ex.Number == 2601)
+            {
+                return (false, "Ya existe una solicitud de permiso con esos mismos datos.");
+            }
+            catch (SqlException ex) when (ex.Number == 547)
+            {
+                return (false, "No se pudo guardar la solicitud porque hay datos relacionados inválidos.");
+            }
             catch (Exception ex)
             {
-                return (false, ex.Message);
+                return (false, $"Error al guardar la solicitud: {ex.Message}");
             }
+        }
+
+        private static async Task<bool> ExistePermisoDuplicadoAsync(
+            SqlConnection con,
+            int colabId,
+            long cedula,
+            DateTime fechaInicio,
+            DateTime fechaFinaliza,
+            int tipoPermisoId)
+        {
+            const string sql =
+                "SELECT COUNT(1) " +
+                "FROM rrhh.permiso " +
+                "WHERE Colaborador_idColaborador = @colabId " +
+                "  AND Colaborador_Persona_Cedula1 = @cedula " +
+                "  AND FechaInicio = @ini " +
+                "  AND FechaFinaliza = @fin " +
+                "  AND TipoPermiso_idPermiso = @tipo;";
+
+            await using var cmd = new SqlCommand(sql, con);
+            cmd.Parameters.AddWithValue("@colabId", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@ini", fechaInicio.Date);
+            cmd.Parameters.AddWithValue("@fin", fechaFinaliza.Date);
+            cmd.Parameters.AddWithValue("@tipo", tipoPermisoId);
+
+            return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
         }
 
         // ============================
@@ -281,9 +316,6 @@ namespace RRHHGM.Components.Permisos
             {
                 await using var con = new SqlConnection(_cs);
                 await con.OpenAsync();
-
-                if (nuevoEstado == 'A' && await ExisteIncapacidadActivaTraslapadaAsync(con, key.ColaboradorId, key.Cedula, key.FechaInicio.Date, key.FechaFinaliza.Date))
-                    return (false, "No se puede aprobar el permiso porque existe una incapacidad en ese mismo período.");
 
                 const string sql =
                     "UPDATE rrhh.permiso SET Estado = @estado " +
@@ -456,34 +488,6 @@ namespace RRHHGM.Components.Permisos
             if (s is "TODOS") return null;
 
             return null;
-        }
-
-        private static async Task<bool> ExisteIncapacidadActivaTraslapadaAsync(
-            SqlConnection con,
-            int colabId,
-            long cedula,
-            DateTime fechaInicio,
-            DateTime fechaFinaliza)
-        {
-            const string sql = @"
-SELECT TOP (1) 1
-FROM rrhh.incapacidades i
-WHERE i.Colaborador_idColaborador = @colabId
-  AND i.Colaborador_Persona_Cedula1 = @cedula
-  AND i.fechaInicio <= @fin
-  AND i.fechaFinaliza >= @ini
-  AND (i.Estado = @estadoP OR i.Estado = @estadoA OR i.Estado = 0x00 OR i.Estado = 0x01);";
-
-            await using var cmd = new SqlCommand(sql, con);
-            cmd.Parameters.AddWithValue("@colabId", colabId);
-            cmd.Parameters.AddWithValue("@cedula", cedula);
-            cmd.Parameters.AddWithValue("@ini", fechaInicio.Date);
-            cmd.Parameters.AddWithValue("@fin", fechaFinaliza.Date);
-            cmd.Parameters.Add("@estadoP", SqlDbType.Binary, 1).Value = CharToBinary1('P');
-            cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = CharToBinary1('A');
-
-            var res = await cmd.ExecuteScalarAsync();
-            return res is not null;
         }
 
         private static byte[] CharToBinary1(char c) => new[] { (byte)c };

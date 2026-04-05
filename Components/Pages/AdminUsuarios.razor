@@ -21,241 +21,303 @@
 
 @if (!string.IsNullOrWhiteSpace(MsgError))
 {
-    <div class="alert alert-danger py-2">@MsgError</div>
+    <div class="rrhh-global-error">@MsgError</div>
 }
 @if (!string.IsNullOrWhiteSpace(MsgOk))
 {
     <div class="alert alert-success py-2">@MsgOk</div>
 }
 
+<style>
+    .crear-empleado-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem;
+    }
+
+    .crear-empleado-full {
+        grid-column: 1 / -1;
+    }
+
+    .crear-card {
+        border: 1px solid #dfe3e8;
+        border-radius: 14px;
+        padding: 1rem;
+        background: #fff;
+        box-shadow: 0 1px 4px rgba(0,0,0,.04);
+    }
+
+    .crear-card-title {
+        font-weight: 700;
+        margin-bottom: .75rem;
+        color: #1f2937;
+    }
+
+    .crear-subgrid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: .85rem;
+    }
+
+    .crear-subgrid-1 {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: .85rem;
+    }
+
+    .crear-actions {
+        display: flex;
+        gap: .75rem;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        margin-top: 1rem;
+    }
+
+    .rrhh-global-error {
+        color: #b91c1c;
+        background: #fef2f2;
+        border: 1px solid #fecaca;
+        border-radius: 10px;
+        padding: .75rem 1rem;
+        margin-bottom: 1rem;
+        font-weight: 600;
+    }
+
+    .rrhh-field-error {
+        color: #b91c1c;
+        font-size: .85rem;
+        margin-top: .25rem;
+        font-weight: 600;
+    }
+
+    .rrhh-input-error {
+        border: 1px solid #dc2626 !important;
+        box-shadow: 0 0 0 0.08rem rgba(220,38,38,.15);
+    }
+
+    @@media (max-width: 991px) {
+        .crear-empleado-grid,
+        .crear-subgrid {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+
 @if (Tab == "crear")
 {
     <div class="rrhh-card">
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-            <h4 class="mb-0">Crear empleado</h4>
-            <span class="rrhh-help">Los campos de Provincia/Cantón/Distrito aceptan escritura libre (se crean si no existen).</span>
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div>
+                <h4 class="mb-0">Crear empleado</h4>
+            </div>
         </div>
 
-        <div class="row g-4">
-            <!-- Columna izquierda -->
-            <div class="col-12 col-lg-6">
-                <div class="rrhh-section">
-                    <div class="rrhh-section-title">Datos personales</div>
+        <div class="crear-empleado-grid">
 
-                    <div class="row g-3">
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Cédula</label>
-                            <input class="form-control"
-                                   type="number"
-                                   min="100000000" max="999999999999"
-                                   @bind="Nuevo.Cedula"
-                                   @oninput="OnCedulaInput" />
-                        </div>
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Fecha nacimiento</label>
-                            <input class="form-control" type="date" @bind-value="Nuevo.FechaNacimiento" @bind-value:format="yyyy-MM-dd" />
-                        </div>
+            <div class="crear-card">
+                <div class="crear-card-title">Datos personales y contacto</div>
 
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Nombre</label>
-                            <input class="form-control" @bind="Nuevo.Nombre" @oninput="OnNombreInputNombre" />
-                        </div>
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Apellido 1</label>
-                            <input class="form-control" @bind="Nuevo.Apellido1" @oninput="OnNombreInputApellido1" />
-                        </div>
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Apellido 2</label>
-                            <input class="form-control" @bind="Nuevo.Apellido2" @oninput="OnNombreInputApellido2" />
-                        </div>
+                <div class="crear-subgrid">
+                    <div>
+                        <label class="form-label fw-bold">Cédula</label>
+                        <input class="form-control @(string.IsNullOrWhiteSpace(CedulaError) ? "" : "rrhh-input-error")"
+                               type="number"
+                               min="100000000" max="999999999999"
+                               @bind="Nuevo.Cedula"
+                               @oninput="OnCedulaInput" />
+
+                        @if (!string.IsNullOrWhiteSpace(CedulaError))
+                        {
+                            <div class="rrhh-field-error">@CedulaError</div>
+                        }
                     </div>
-                </div>
 
-                <div class="rrhh-section mt-4">
-                    <div class="rrhh-section-title">Contacto</div>
-
-                    <div class="row g-3">
-                        <div class="col-12">
-                            <label class="form-label fw-bold">Correo</label>
-                            <input class="form-control" type="email"
-                                   @bind="Nuevo.Correo"
-                                   pattern="@EmailPattern"
-                                   placeholder="ejemplo@correo.com" />
-                        </div>
-
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Tipo correo</label>
-                            <select class="form-select" @bind="Nuevo.TipoCorreoId">
-                                <option value="0">-- Seleccionar --</option>
-                                @foreach (var t in TiposCorreo)
-                                {
-                                    <option value="@t.Id">@($"{t.Id} - {t.Nombre}")</option>
-                                }
-                            </select>
-                        </div>
-
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Teléfono</label>
-                            <input class="form-control" inputmode="numeric" @bind="Nuevo.Telefono" maxlength="8"
-                                   pattern="^[245678]\d{7}$"
-                                   title="Debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8" @oninput="OnTelefonoInput" />
-                        </div>
-
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Teléfono emergencia</label>
-                            <input class="form-control" inputmode="numeric" @bind="Nuevo.TelefonoEmergencia" maxlength="8"
-                                   pattern="^[245678]\d{7}$"
-                                   title="Debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8" @oninput="OnTelefonoEmergenciaInput" />
-                        </div>
-
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Tipo teléfono</label>
-                            <select class="form-select" @bind="Nuevo.TipoTelefonoId">
-                                <option value="0">-- Seleccionar --</option>
-                                @foreach (var t in TiposTelefono)
-                                {
-                                    <option value="@t.Id">@($"{t.Id} - {t.Nombre}")</option>
-                                }
-                            </select>
-                        </div>
+                    <div>
+                        <label class="form-label fw-bold">Fecha nacimiento</label>
+                        <input class="form-control" type="date" @bind-value="Nuevo.FechaNacimiento" @bind-value:format="yyyy-MM-dd" />
                     </div>
-                </div>
 
-                <div class="rrhh-section mt-4">
-                    <div class="rrhh-section-title">Dirección</div>
+                    <div>
+                        <label class="form-label fw-bold">Nombre</label>
+                        <input class="form-control" @bind="Nuevo.Nombre" @oninput="OnNombreInputNombre" />
+                    </div>
 
-                    <div class="row g-3">
-                        <div class="col-12 col-md-4">
-                            <label class="form-label fw-bold">Provincia</label>
-                            <select class="form-select" @bind="ProvinciaIdSel" @bind:after="OnProvinciaChanged">
-                                <option value="0">-- Seleccionar --</option>
-                                @foreach (var p in Provincias)
-                                {
-                                    <option value="@p.Id">@p.Nombre</option>
-                                }
-                            </select>
-                            <div class="rrhh-help">Catálogo oficial (sin escritura libre).</div>
-                        </div>
+                    <div>
+                        <label class="form-label fw-bold">Apellido 1</label>
+                        <input class="form-control" @bind="Nuevo.Apellido1" @oninput="OnNombreInputApellido1" />
+                    </div>
 
-                        <div class="col-12 col-md-4">
-                            <label class="form-label fw-bold">Cantón</label>
-                            <select class="form-select" @bind="CantonIdSel" @bind:after="OnCantonChanged" disabled="@(ProvinciaIdSel <= 0)">
-                                <option value="0">-- Seleccionar --</option>
-                                @foreach (var c in Cantones)
-                                {
-                                    <option value="@c.Id">@c.Nombre</option>
-                                }
-                            </select>
-                            <div class="rrhh-help">Catálogo oficial (sin escritura libre).</div>
-                        </div>
+                    <div>
+                        <label class="form-label fw-bold">Apellido 2</label>
+                        <input class="form-control" @bind="Nuevo.Apellido2" @oninput="OnNombreInputApellido2" />
+                    </div>
 
-                        <div class="col-12 col-md-4">
-                            <label class="form-label fw-bold">Distrito</label>
-                            <select class="form-select" @bind="Nuevo.DistritoId" disabled="@(CantonIdSel <= 0)">
-                                <option value="0">-- Seleccionar --</option>
-                                @foreach (var d in Distritos)
-                                {
-                                    <option value="@d.Id">@d.Nombre</option>
-                                }
-                            </select>
-                            <div class="rrhh-help">Catálogo oficial (sin escritura libre).</div>
-                        </div>
+                    <div>
+                        <label class="form-label fw-bold">Correo</label>
+                        <input class="form-control" type="email"
+                               @bind="Nuevo.Correo"
+                               pattern="@EmailPattern"
+                               placeholder="ejemplo@correo.com" />
+                    </div>
 
-                        <div class="col-12">
-                            <label class="form-label fw-bold">Dirección exacta</label>
-                            <input class="form-control" @bind="Nuevo.DireccionExacta" />
-                        </div>
+                    <div>
+                        <label class="form-label fw-bold">Tipo correo</label>
+                        <select class="form-select" @bind="Nuevo.TipoCorreoId">
+                            <option value="0">-- Seleccionar --</option>
+                            @foreach (var t in TiposCorreo)
+                            {
+                                <option value="@t.Id">@($"{t.Id} - {t.Nombre}")</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Teléfono</label>
+                        <input class="form-control" inputmode="numeric" @bind="Nuevo.Telefono" maxlength="8"
+                               pattern="^\d{8}$"
+                               title="Debe tener exactamente 8 números"
+                               @oninput="OnTelefonoInput" />
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Teléfono emergencia</label>
+                        <input class="form-control" inputmode="numeric" @bind="Nuevo.TelefonoEmergencia" maxlength="8"
+                               pattern="^\d{8}$"
+                               title="Debe tener exactamente 8 números"
+                               @oninput="OnTelefonoEmergenciaInput" />
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Tipo teléfono</label>
+                        <select class="form-select" @bind="Nuevo.TipoTelefonoId">
+                            <option value="0">-- Seleccionar --</option>
+                            @foreach (var t in TiposTelefono)
+                            {
+                                <option value="@t.Id">@($"{t.Id} - {t.Nombre}")</option>
+                            }
+                        </select>
                     </div>
                 </div>
             </div>
 
-            <!-- Columna derecha -->
-            <div class="col-12 col-lg-6">
-                <div class="rrhh-section">
-                    <div class="rrhh-section-title">Datos laborales</div>
+            <div class="crear-card">
+                <div class="crear-card-title">Dirección y datos laborales</div>
 
-                    <div class="row g-3">
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Fecha ingreso</label>
-                            <input class="form-control" type="date" min="@HoyIso" @bind-value="Nuevo.FechaIngreso" @bind-value:format="yyyy-MM-dd" />
-                        </div>
-
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Salario mensual ₡</label>
-                            <input class="form-control" type="number" step="1" min="250000" max="4000000" @bind="Nuevo.SalarioMensual" />
-                        </div>
-
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Departamento</label>
-                            <select class="form-select" @bind="Nuevo.DepartamentoId">
-                                <option value="0">-- Seleccionar --</option>
-                                @foreach (var d in Departamentos)
-                                {
-                                    <option value="@d.Id">@($"{d.Id} - {d.Nombre}")</option>
-                                }
-                            </select>
-                        </div>
-
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Puesto</label>
-                            <select class="form-select" @bind="Nuevo.PuestoId">
-                                <option value="0">-- Seleccionar --</option>
-                                @foreach (var p in Puestos)
-                                {
-                                    <option value="@p.Id">@($"{p.Id} - {p.Nombre}")</option>
-                                }
-                            </select>
-                        </div>
-
-                        <div class="col-12">
-                            <label class="d-flex gap-2 align-items-center user-select-none">
-                                <input type="checkbox" class="form-check-input m-0" @bind="Nuevo.Activo" />
-                                <b>Activo</b>
-                            </label>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="rrhh-section mt-4">
-                    <div class="rrhh-section-title">Cuenta de acceso</div>
-
-                    <div class="row g-3">
-                        <div class="col-12">
-                            <label class="form-label fw-bold">Nombre de usuario</label>
-                            <input class="form-control" pattern="[A-Za-z0-9]+" @bind="Nuevo.NombreUsuario" @oninput="OnUsernameInput" placeholder="Solo letras y números" />
-                            <div class="rrhh-help">
-                                Si es correo, debe incluir <b>&#64;</b>. Si no es correo, no debe contener números.
-                            </div>
-                        </div>
-
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Rol</label>
-                            <select class="form-select" @bind="Nuevo.RolId">
-                                <option value="0">-- Seleccionar --</option>
-                                @foreach (var r in Roles)
-                                {
-                                    <option value="@r.Id">@($"{r.Id} - {r.Nombre}")</option>
-                                }
-                            </select>
-                        </div>
-
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Contraseña</label>
-                            <input class="form-control" type="password" minlength="6" @bind="Nuevo.Contrasena" />
-                        </div>
-
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-bold">Confirmar</label>
-                            <input class="form-control" type="password" minlength="6" @bind="Confirmar" />
-                        </div>
+                <div class="crear-subgrid">
+                    <div>
+                        <label class="form-label fw-bold">Provincia</label>
+                        <select class="form-select" @bind="ProvinciaIdSel" @bind:after="OnProvinciaChanged">
+                            <option value="0">-- Seleccionar --</option>
+                            @foreach (var p in Provincias)
+                            {
+                                <option value="@p.Id">@p.Nombre</option>
+                            }
+                        </select>
                     </div>
 
-                    <div class="rrhh-actions mt-3">
-                        <button class="btn btn-primary" @onclick="CrearEmpleado">Crear empleado</button>
-                        <button class="btn btn-outline-secondary" @onclick="ResetForm">Limpiar formulario</button>
+                    <div>
+                        <label class="form-label fw-bold">Cantón</label>
+                        <select class="form-select" @bind="CantonIdSel" @bind:after="OnCantonChanged" disabled="@(ProvinciaIdSel <= 0)">
+                            <option value="0">-- Seleccionar --</option>
+                            @foreach (var c in Cantones)
+                            {
+                                <option value="@c.Id">@c.Nombre</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Distrito</label>
+                        <select class="form-select" @bind="Nuevo.DistritoId" disabled="@(CantonIdSel <= 0)">
+                            <option value="0">-- Seleccionar --</option>
+                            @foreach (var d in Distritos)
+                            {
+                                <option value="@d.Id">@d.Nombre</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Dirección exacta</label>
+                        <input class="form-control" @bind="Nuevo.DireccionExacta" />
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Fecha ingreso</label>
+                        <input class="form-control" type="date" min="@HoyIso" @bind-value="Nuevo.FechaIngreso" @bind-value:format="yyyy-MM-dd" />
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Salario mensual ₡</label>
+                        <input class="form-control" type="number" step="1" min="250000" max="2000000" @bind="Nuevo.SalarioMensual" />
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Departamento</label>
+                        <select class="form-select" @bind="Nuevo.DepartamentoId">
+                            <option value="0">-- Seleccionar --</option>
+                            @foreach (var d in Departamentos)
+                            {
+                                <option value="@d.Id">@($"{d.Id} - {d.Nombre}")</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Puesto</label>
+                        <select class="form-select" @bind="Nuevo.PuestoId">
+                            <option value="0">-- Seleccionar --</option>
+                            @foreach (var p in Puestos)
+                            {
+                                <option value="@p.Id">@($"{p.Id} - {p.Nombre}")</option>
+                            }
+                        </select>
                     </div>
                 </div>
             </div>
+
+            <div class="crear-card">
+                <div class="crear-card-title">Cuenta de acceso</div>
+
+                <div class="crear-subgrid-1">
+                    <div>
+                        <label class="form-label fw-bold">Nombre de usuario</label>
+                        <input class="form-control" pattern="[A-Za-z0-9]+" @bind="Nuevo.NombreUsuario" @oninput="OnUsernameInput" placeholder="Solo letras y números" />
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Rol</label>
+                        <select class="form-select" @bind="Nuevo.RolId">
+                            <option value="0">-- Seleccionar --</option>
+                            @foreach (var r in Roles)
+                            {
+                                <option value="@r.Id">@($"{r.Id} - {r.Nombre}")</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Contraseña</label>
+                        <input class="form-control" type="password" @bind="Nuevo.Contrasena" />
+                    </div>
+
+                    <div>
+                        <label class="form-label fw-bold">Confirmar</label>
+                        <input class="form-control" type="password" @bind="Confirmar" />
+                    </div>
+                </div>
+            </div>
+
+            <div class="crear-card">
+                <div class="crear-card-title">Acciones</div>
+
+
+                <div class="crear-actions">
+                    <button class="btn btn-primary" @onclick="CrearEmpleado">Crear empleado</button>
+                    <button class="btn btn-outline-secondary" @onclick="ResetForm">Limpiar formulario</button>
+                </div>
+            </div>
+
         </div>
     </div>
 }
@@ -272,7 +334,7 @@
             </div>
             <div class="col-12 col-md-4">
                 <label class="form-label fw-bold">Nueva contraseña</label>
-                <input class="form-control" type="password" minlength="6" @bind="ResetPass" />
+                <input class="form-control" type="password" @bind="ResetPass" />
             </div>
             <div class="col-12 col-md-4">
                 <button class="btn btn-primary w-100" @onclick="ResetPassword">Actualizar</button>
@@ -335,13 +397,14 @@
     {
         FechaNacimiento = DateTime.Today.AddYears(-20),
         FechaIngreso = DateTime.Today,
-        Activo = true
+        Activo = false
     };
 
     private string Confirmar = string.Empty;
 
     private string? MsgError;
     private string? MsgOk;
+    private string? CedulaError;
 
     // catálogos
     private List<IdNombreDto> Departamentos = new();
@@ -415,73 +478,45 @@
     {
         var txt = (e.Value?.ToString() ?? string.Empty);
         txt = new string(txt.Where(char.IsDigit).ToArray());
-        if (txt.Length > 12) txt = txt[..12];
+
+        if (txt.Length > 12)
+            txt = txt[..12];
+
         if (long.TryParse(txt, out var n))
             Nuevo.Cedula = n;
-    }
+        else
+            Nuevo.Cedula = 0;
 
-    private static bool TelefonoFormatoValido(string? telefono)
-        => System.Text.RegularExpressions.Regex.IsMatch(telefono ?? string.Empty, @"^[245678]\d{7}$");
-
-    private void LimpiarMensajeTelefonoSiCorresponde()
-    {
-        if (MsgError is null) return;
-
-        if (MsgError.Contains("teléfono", StringComparison.OrdinalIgnoreCase) ||
-            MsgError.Contains("emergencia", StringComparison.OrdinalIgnoreCase))
-        {
-            MsgError = null;
-        }
-    }
-
-    private void ValidarTelefonosEnPantalla()
-    {
-        var telefono = (Nuevo.Telefono ?? string.Empty).Trim();
-        var telefonoEmergencia = (Nuevo.TelefonoEmergencia ?? string.Empty).Trim();
-
-        if (string.IsNullOrEmpty(telefono) && string.IsNullOrEmpty(telefonoEmergencia))
-        {
-            LimpiarMensajeTelefonoSiCorresponde();
-            return;
-        }
-
-        if (!string.IsNullOrEmpty(telefono) && !TelefonoFormatoValido(telefono))
-        {
-            MsgError = "El teléfono debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8.";
-            return;
-        }
-
-        if (!string.IsNullOrEmpty(telefonoEmergencia) && !TelefonoFormatoValido(telefonoEmergencia))
-        {
-            MsgError = "El teléfono de emergencia debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8.";
-            return;
-        }
-
-        if (!string.IsNullOrEmpty(telefono) && !string.IsNullOrEmpty(telefonoEmergencia) && telefono == telefonoEmergencia)
-        {
-            MsgError = "El teléfono y el teléfono de emergencia no pueden ser iguales.";
-            return;
-        }
-
-        LimpiarMensajeTelefonoSiCorresponde();
+        if (string.IsNullOrWhiteSpace(txt))
+            CedulaError = "La cédula es obligatoria.";
+        else if (txt.Length < 9)
+            CedulaError = "La cédula debe tener al menos 9 dígitos.";
+        else
+            CedulaError = null;
     }
 
     private void OnTelefonoInput(ChangeEventArgs e)
     {
         var txt = (e.Value?.ToString() ?? string.Empty);
         txt = new string(txt.Where(char.IsDigit).ToArray());
-        if (txt.Length > 8) txt = txt[..8];
         Nuevo.Telefono = txt;
-        ValidarTelefonosEnPantalla();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(Nuevo.Telefono ?? "", @"^\d{8}$"))
+        {
+            MsgError = "El teléfono debe tener exactamente 8 números.";
+            return;
+        }
     }
 
     private void OnTelefonoEmergenciaInput(ChangeEventArgs e)
     {
         var txt = (e.Value?.ToString() ?? string.Empty);
         txt = new string(txt.Where(char.IsDigit).ToArray());
-        if (txt.Length > 8) txt = txt[..8];
         Nuevo.TelefonoEmergencia = txt;
-        ValidarTelefonosEnPantalla();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(Nuevo.TelefonoEmergencia ?? "", @"^\d{8}$"))
+        {
+            MsgError = "El teléfono de emergencia debe tener exactamente 8 números.";
+            return;
+        }
     }
 
     private static string QuitarDigitos(string s) => new string((s ?? string.Empty).Where(ch => !char.IsDigit(ch)).ToArray());
@@ -522,30 +557,6 @@
             return;
         }
 
-        if ((Nuevo.Contrasena ?? string.Empty).Trim().Length < 6)
-        {
-            MsgError = "La contraseña debe tener al menos 6 caracteres.";
-            return;
-        }
-
-        if (!TelefonoFormatoValido(Nuevo.Telefono))
-        {
-            MsgError = "El teléfono debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8.";
-            return;
-        }
-
-        if (!TelefonoFormatoValido(Nuevo.TelefonoEmergencia))
-        {
-            MsgError = "El teléfono de emergencia debe tener exactamente 8 números y empezar con 2, 4, 5, 6, 7 u 8.";
-            return;
-        }
-
-        if (string.Equals((Nuevo.Telefono ?? string.Empty).Trim(), (Nuevo.TelefonoEmergencia ?? string.Empty).Trim(), StringComparison.Ordinal))
-        {
-            MsgError = "El teléfono y el teléfono de emergencia no pueden ser iguales.";
-            return;
-        }
-
         if (Nuevo.Contrasena != Confirmar)
         {
             MsgError = "La contraseña y la confirmación no coinciden.";
@@ -571,12 +582,13 @@
     {
         MsgError = null;
         MsgOk = null;
+        CedulaError = null;
 
         Nuevo = new EmpleadoCreateDto
         {
             FechaNacimiento = DateTime.Today.AddYears(-20),
             FechaIngreso = DateTime.Today,
-            Activo = true
+            Activo = false
         };
 
         Confirmar = string.Empty;
@@ -591,18 +603,6 @@
     {
         MsgError = null;
         MsgOk = null;
-
-        if (string.IsNullOrWhiteSpace(ResetUser) || string.IsNullOrWhiteSpace(ResetPass))
-        {
-            MsgError = "Debe indicar usuario y nueva contraseña.";
-            return;
-        }
-
-        if (ResetPass.Trim().Length < 6)
-        {
-            MsgError = "La nueva contraseña debe tener al menos 6 caracteres.";
-            return;
-        }
 
         var (ok, err) = await UsuariosService.ResetPasswordAsync(ResetUser, ResetPass);
         if (!ok)

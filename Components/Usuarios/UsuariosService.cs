@@ -76,7 +76,7 @@ namespace RRHHGM.Components.Usuarios
     {
         // Para proyecto académico: salario mínimo fijo (ajustable en código/config si se requiere).
         private const decimal SALARIO_MINIMO = 250000m;
-        private const decimal SALARIO_MAXIMO = 4000000m;
+        private const decimal SALARIO_MAXIMO = 2000000m;
 
         // Username: solo letras y números (sin espacios ni caracteres especiales)
         private static readonly Regex RxUsername = new("^[A-Za-z0-9]+$", RegexOptions.Compiled);
@@ -84,8 +84,8 @@ namespace RRHHGM.Components.Usuarios
         // Nombres/apellidos: no permite dígitos (se deja flexible para tildes/espacios/guiones)
         private static readonly Regex RxNombreSinNumeros = new("^[^0-9]+$", RegexOptions.Compiled);
 
-        // Teléfonos: exactamente 8 dígitos y deben iniciar con 2, 4, 5, 6, 7 u 8
-        private static readonly Regex RxTelefono = new("^[245678]\\d{7}$", RegexOptions.Compiled);
+        // Teléfonos: solo números (8-15 dígitos)
+        private static readonly Regex RxTelefono = new("^\\d{8,15}$", RegexOptions.Compiled);
 
         // Correo: regex simple (validación de formulario)
         private static readonly Regex RxEmail = new("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -323,6 +323,8 @@ VALUES (@cedula, @nombre, @a1, @a2, @fnac);";
                 }
 
                 // 5) Insert colaborador
+                var estadoReal = dto.FechaIngreso.Date == DateTime.Today ? 'A' : 'I';
+
                 const string insColab = @"
 INSERT INTO rrhh.colaborador
 (FechaIngreso, SalarioBase, Estado, idColaborador, Puesto_idPuesto, Departamento_idDepartamento, Persona_Cedula1)
@@ -333,7 +335,7 @@ VALUES
                 {
                     cmd.Parameters.AddWithValue("@fing", dto.FechaIngreso.Date);
                     cmd.Parameters.AddWithValue("@sal", dto.SalarioMensual);
-                    cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = new[] { (byte)(dto.Activo ? 'A' : 'I') };
+                    cmd.Parameters.Add("@estado", SqlDbType.Binary, 1).Value = new[] { (byte)estadoReal };
                     cmd.Parameters.AddWithValue("@id", idColab);
                     cmd.Parameters.AddWithValue("@puesto", dto.PuestoId);
                     cmd.Parameters.AddWithValue("@depto", dto.DepartamentoId);
@@ -374,13 +376,6 @@ VALUES
                     await cmd.ExecuteNonQueryAsync();
                 }
 
-                // 8) Validar duplicados de teléfono en BD
-                if (await ExisteTelefonoAsync(con, (SqlTransaction)tx, dto.Telefono.Trim()))
-                    return (false, "El teléfono ya existe registrado en la base de datos.", null);
-
-                if (await ExisteTelefonoEmergenciaAsync(con, (SqlTransaction)tx, dto.TelefonoEmergencia.Trim()))
-                    return (false, "El teléfono de emergencia ya existe registrado en la base de datos.", null);
-
                 // 8) Insert teléfono
                 const string insTel = @"
 INSERT INTO rrhh.telefono
@@ -416,11 +411,6 @@ VALUES
                 await tx.CommitAsync();
                 return (true, null, (idColab, idUsuario));
             }
-            catch (SqlException ex)
-            {
-                await tx.RollbackAsync();
-                return (false, MapFriendlySqlMessage(ex), null);
-            }
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
@@ -434,8 +424,6 @@ VALUES
                 return (false, "Debe indicar el usuario.");
             if (string.IsNullOrWhiteSpace(newPassword))
                 return (false, "Debe indicar la nueva contraseña.");
-            if (newPassword.Trim().Length < 6)
-                return (false, "La nueva contraseña debe tener al menos 6 caracteres.");
 
             await using var con = new SqlConnection(_cs);
             await con.OpenAsync();
@@ -450,10 +438,6 @@ VALUES
                 var n = await cmd.ExecuteNonQueryAsync();
                 if (n <= 0) return (false, "No se encontró el usuario.");
                 return (true, null);
-            }
-            catch (SqlException ex)
-            {
-                return (false, MapFriendlySqlMessage(ex));
             }
             catch (Exception ex)
             {
@@ -594,7 +578,6 @@ VALUES
 
             // Contraseña / Rol (después de cédula/usuario)
             if (string.IsNullOrWhiteSpace(dto.Contrasena)) return (false, "Contraseña requerida.");
-            if (dto.Contrasena.Trim().Length < 6) return (false, "La contraseña debe tener al menos 6 caracteres.");
             if (dto.RolId <= 0) return (false, "Debe seleccionar un rol.");
 
             // Correo
@@ -607,17 +590,9 @@ VALUES
             if (string.IsNullOrWhiteSpace(dto.TelefonoEmergencia)) return (false, "Teléfono de emergencia requerido.");
             if (dto.TipoTelefonoId <= 0) return (false, "Debe seleccionar un tipo de teléfono.");
 
-            var telefono = dto.Telefono.Trim();
-            var telefonoEmergencia = dto.TelefonoEmergencia.Trim();
-
-            if (!RxTelefono.IsMatch(telefono))
-                return (false, "El teléfono debe tener exactamente 8 dígitos y empezar con 2, 4, 5, 6, 7 u 8.");
-
-            if (!RxTelefono.IsMatch(telefonoEmergencia))
-                return (false, "El teléfono de emergencia debe tener exactamente 8 dígitos y empezar con 2, 4, 5, 6, 7 u 8.");
-
-            if (telefono == telefonoEmergencia)
-                return (false, "El teléfono y el teléfono de emergencia no pueden ser iguales.");
+            // Teléfonos: solo números.
+            if (!RxTelefono.IsMatch(dto.Telefono.Trim())) return (false, "Teléfono inválido (solo números).");
+            if (!RxTelefono.IsMatch(dto.TelefonoEmergencia.Trim())) return (false, "Teléfono de emergencia inválido (solo números).");
 
             // Dirección: debe seleccionarse desde catálogos (no texto libre).
             if (dto.DistritoId <= 0)
@@ -644,46 +619,6 @@ VALUES
             await using var cmd = tx is null ? new SqlCommand(sql, con) : new SqlCommand(sql, con, tx);
             cmd.Parameters.AddWithValue("@u", username.Trim());
             return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
-        }
-
-        private static async Task<bool> ExisteTelefonoAsync(SqlConnection con, SqlTransaction? tx, string telefono)
-        {
-            const string sql = "SELECT COUNT(1) FROM rrhh.telefono WHERE NumeroTelefono = @t;";
-            await using var cmd = tx is null ? new SqlCommand(sql, con) : new SqlCommand(sql, con, tx);
-            cmd.Parameters.AddWithValue("@t", telefono.Trim());
-            return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
-        }
-
-        private static async Task<bool> ExisteTelefonoEmergenciaAsync(SqlConnection con, SqlTransaction? tx, string telefono)
-        {
-            const string sql = "SELECT COUNT(1) FROM rrhh.telefono WHERE Telefono_Emergencia = @t;";
-            await using var cmd = tx is null ? new SqlCommand(sql, con) : new SqlCommand(sql, con, tx);
-            cmd.Parameters.AddWithValue("@t", telefono.Trim());
-            return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
-        }
-
-        private static string MapFriendlySqlMessage(SqlException ex)
-        {
-            var msg = ex.Message ?? string.Empty;
-
-            if (msg.Contains("Telefono_Persona_UNIQUE", StringComparison.OrdinalIgnoreCase) ||
-                msg.Contains("NumeroTelefono", StringComparison.OrdinalIgnoreCase))
-                return "El teléfono ya existe registrado en la base de datos.";
-
-            if (msg.Contains("Telefono_Emergencia_UNIQUE", StringComparison.OrdinalIgnoreCase) ||
-                msg.Contains("Telefono_Emergencia", StringComparison.OrdinalIgnoreCase))
-                return "El teléfono de emergencia ya existe registrado en la base de datos.";
-
-            if (msg.Contains("correo", StringComparison.OrdinalIgnoreCase))
-                return "El correo ya existe registrado en la base de datos.";
-
-            if (msg.Contains("NombreUsuario", StringComparison.OrdinalIgnoreCase))
-                return "El nombre de usuario ya existe registrado en la base de datos.";
-
-            if (msg.Contains("Cedula", StringComparison.OrdinalIgnoreCase))
-                return "La cédula ya existe registrada en la base de datos.";
-
-            return msg;
         }
 
         private static async Task<int> NextIdAsync(SqlConnection con, SqlTransaction tx, string table, string col)

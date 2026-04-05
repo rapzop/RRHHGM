@@ -31,11 +31,11 @@
 
 @if (!string.IsNullOrWhiteSpace(MsgOk))
 {
-    <div style="color:green; margin-bottom:10px;">@MsgOk</div>
+    <div class="alert alert-success py-2 mb-3">@MsgOk</div>
 }
 @if (!string.IsNullOrWhiteSpace(MsgError))
 {
-    <div style="color:#b00020; margin-bottom:10px;">@MsgError</div>
+    <div class="alert alert-danger py-2 mb-3">@MsgError</div>
 }
 
 <div style="overflow:auto; border:1px solid #e6e6e6; border-radius:10px;">

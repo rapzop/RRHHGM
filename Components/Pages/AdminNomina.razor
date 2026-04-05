@@ -44,11 +44,11 @@
 
     @if (!string.IsNullOrWhiteSpace(MsgError))
     {
-        <div style="margin-top:10px; color:#b00020;"><b>@MsgError</b></div>
+        <div class="alert alert-danger py-2 mt-2">@MsgError</div>
     }
     @if (!string.IsNullOrWhiteSpace(MsgOk))
     {
-        <div style="margin-top:10px; color:#1b5e20;"><b>@MsgOk</b></div>
+        <div class="alert alert-success py-2 mt-2">@MsgOk</div>
     }
 </div>
 
