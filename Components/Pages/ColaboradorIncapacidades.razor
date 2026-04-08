@@ -21,7 +21,7 @@
 
     @if (!string.IsNullOrWhiteSpace(_msg))
     {
-        <div class="alert @(_ok ? "alert-success" : "alert-danger") rrhh-alert">@_msg</div>
+        <div class="@(_ok ? "rrhh-msg-ok" : "rrhh-msg-error") rrhh-alert">@_msg</div>
     }
 
     <div class="rrhh-card rrhh-mb">

@@ -3,98 +3,113 @@
 @using RRHHGM.Components.Permisos
 @inject PermisoService PermisoService
 
-<h3>Permisos (Admin)</h3>
+<div class="rrhh-title">Permisos (Admin)</div>
 
-<div style="display:flex; gap:12px; align-items:end; flex-wrap:wrap; margin-bottom:12px;">
-    <div>
-        <label><b>Desde</b></label><br />
-        <input type="date" @bind-value="Desde" @bind-value:format="yyyy-MM-dd" />
-    </div>
-
-    <div>
-        <label><b>Hasta</b></label><br />
-        <input type="date" @bind-value="Hasta" @bind-value:format="yyyy-MM-dd" />
-    </div>
-
-    <div>
-        <label><b>Estado</b></label><br />
-        <select @bind="EstadoFiltro">
-            <option value="">Todos</option>
-            <option value="P">Pendiente</option>
-            <option value="A">Aprobado</option>
-            <option value="R">Rechazado</option>
-        </select>
-    </div>
-
-    <button class="btn btn-primary" type="button" @onclick="Cargar">Cargar</button>
-</div>
-
-@if (!string.IsNullOrWhiteSpace(MsgOk))
-{
-    <div class="alert alert-success py-2 mb-3">@MsgOk</div>
-}
 @if (!string.IsNullOrWhiteSpace(MsgError))
 {
-    <div class="alert alert-danger py-2 mb-3">@MsgError</div>
+    <div class="alert alert-danger">@MsgError</div>
+}
+@if (!string.IsNullOrWhiteSpace(MsgOk))
+{
+    <div class="alert alert-success">@MsgOk</div>
 }
 
-<div style="overflow:auto; border:1px solid #e6e6e6; border-radius:10px;">
-    <table style="width:100%; border-collapse:collapse; min-width:1100px;">
+<div class="rrhh-card">
+    <div class="rrhh-grid">
+        <div class="rrhh-col-3">
+            <label class="form-label">Desde</label>
+            <input type="date" class="form-control" @bind-value="Desde" @bind-value:format="yyyy-MM-dd" />
+        </div>
+
+        <div class="rrhh-col-3">
+            <label class="form-label">Hasta</label>
+            <input type="date" class="form-control" @bind-value="Hasta" @bind-value:format="yyyy-MM-dd" />
+        </div>
+
+        <div class="rrhh-col-3">
+            <label class="form-label">Estado</label>
+            <select class="form-select" @bind="EstadoFiltro">
+                <option value="">Todos</option>
+                <option value="P">Pendiente</option>
+                <option value="A">Aprobado</option>
+                <option value="R">Rechazado</option>
+            </select>
+        </div>
+
+        <div class="rrhh-col-3">
+            <button class="btn-rrhh btn-rrhh-primary" style="width:100%;" type="button" @onclick="Cargar">
+                Cargar
+            </button>
+        </div>
+    </div>
+</div>
+
+<div class="rrhh-card">
+    <table class="rrhh-table">
         <thead>
-            <tr style="background:#f5f6f8;">
-                <th style="text-align:left; padding:8px;">Solicitud</th>
-                <th style="text-align:center; padding:8px;">ColabId</th>
-                <th style="text-align:center; padding:8px;">Cédula</th>
-                <th style="text-align:left; padding:8px;">Colaborador</th>
-                <th style="text-align:left; padding:8px;">Tipo</th>
-                <th style="text-align:left; padding:8px;">Inicio</th>
-                <th style="text-align:left; padding:8px;">Finaliza</th>
-                <th style="text-align:right; padding:8px;">Cantidad</th>
-                <th style="text-align:center; padding:8px;">Hora</th>
-                <th style="text-align:center; padding:8px;">Goce</th>
-                <th style="text-align:left; padding:8px;">Estado</th>
-                <th style="text-align:center; padding:8px;">Acciones</th>
+            <tr>
+                <th>Solicitud</th>
+                <th>ColabId</th>
+                <th>Cédula</th>
+                <th>Colaborador</th>
+                <th>Tipo</th>
+                <th>Inicio</th>
+                <th>Finaliza</th>
+                <th>Cantidad</th>
+                <th>Hora</th>
+                <th>Goce</th>
+                <th>Estado</th>
+                <th style="width:240px;">Acciones</th>
             </tr>
         </thead>
         <tbody>
-            @foreach (var p in Rows)
+            @if (Rows.Count == 0)
             {
-                <tr style="border-top:1px solid #e6e6e6;">
-                    <td style="padding:8px;">@D(p.FechaSolicitud)</td>
-                    <td style="padding:8px; text-align:center;">@p.ColaboradorId</td>
-                    <td style="padding:8px; text-align:center;">@p.Cedula</td>
-                    <td style="padding:8px;">@p.NombreCompleto</td>
-                    <td style="padding:8px;">@p.TipoPermisoDesc</td>
-                    <td style="padding:8px;">@D(p.FechaInicio)</td>
-                    <td style="padding:8px;">@D(p.FechaFinaliza)</td>
-
-                    <td style="padding:8px; text-align:right;">
-                        @if (p.HoraPermiso.HasValue)
-                        {
-                            <span>@p.DiasPermiso horas</span>
-                        }
-                        else
-                        {
-                            <span>@p.DiasPermiso días</span>
-                        }
-                    </td>
-
-                    <td style="padding:8px; text-align:center;">@H(p.HoraPermiso)</td>
-                    <td style="padding:8px; text-align:center;">@(p.ConGoceSalarial ? "Sí" : "No")</td>
-                    <td style="padding:8px;">@p.EstadoDesc</td>
-
-                    <td style="padding:8px; text-align:center; white-space:nowrap;">
-                        @if (p.EstadoCode == 'P')
-                        {
-                            <button class="btn btn-sm btn-primary" style="margin-right:6px;" type="button" @onclick="() => Aprobar(p.Key)">Aprobar</button>
-                            <button class="btn btn-sm btn-secondary" type="button" @onclick="() => Rechazar(p.Key)">Rechazar</button>
-                        }
-                        else
-                        {
-                            <span>-</span>
-                        }
-                    </td>
-                </tr>
+                <tr><td colspan="12" class="text-muted">Sin datos</td></tr>
+            }
+            else
+            {
+                @foreach (var p in Rows)
+                {
+                    <tr>
+                        <td>@D(p.FechaSolicitud)</td>
+                        <td>@p.ColaboradorId</td>
+                        <td>@p.Cedula</td>
+                        <td>@p.NombreCompleto</td>
+                        <td>@p.TipoPermisoDesc</td>
+                        <td>@D(p.FechaInicio)</td>
+                        <td>@D(p.FechaFinaliza)</td>
+                        <td>
+                            @if (p.HoraPermiso.HasValue)
+                            {
+                                <span>@($"{p.DiasPermiso} horas")</span>
+                            }
+                            else
+                            {
+                                <span>@($"{p.DiasPermiso} días")</span>
+                            }
+                        </td>
+                        <td>@H(p.HoraPermiso)</td>
+                        <td>@(p.ConGoceSalarial ? "Sí" : "No")</td>
+                        <td>
+                            <span class="estado @(p.EstadoDesc == "Aprobado" ? "estado-a" : p.EstadoDesc == "Rechazado" ? "estado-r" : "estado-p")">
+                                @p.EstadoDesc
+                            </span>
+                        </td>
+                        <td>
+                            <div style="display:flex; gap:10px; justify-content:flex-end;">
+                                <button class="btn-rrhh btn-rrhh-success" type="button"
+                                        @onclick="() => Aprobar(p.Key)" disabled="@(p.EstadoCode != 'P')">
+                                    Aprobar
+                                </button>
+                                <button class="btn-rrhh btn-rrhh-danger" type="button"
+                                        @onclick="() => Rechazar(p.Key)" disabled="@(p.EstadoCode != 'P')">
+                                    Rechazar
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                }
             }
         </tbody>
     </table>
@@ -105,7 +120,6 @@
 
     private DateTime Desde = new(DateTime.Today.Year, DateTime.Today.Month, 1);
     private DateTime Hasta = DateTime.Today;
-
     private string? EstadoFiltro = "P";
 
     private List<PermisoRowDto> Rows = new();

@@ -11,15 +11,15 @@
 @inject IJSRuntime JS
 
 <h3>Administrador de Tablas</h3>
-<p style="opacity:.85; margin-top:0;">Permite ver, editar y eliminar registros de las tablas del esquema <b>rrhh</b>. Cada cambio se registra en <b>Bitácora</b>.</p>
+<p style="opacity:.85; margin-top:0;">Permite ver y editar registros de las tablas del esquema <b>rrhh</b>. Cada cambio se registra en <b>Bitácora</b>.</p>
 
 @if (!string.IsNullOrWhiteSpace(_msgError))
 {
-    <div class="alert alert-danger">@_msgError</div>
+    <div class="rrhh-msg-error">@_msgError</div>
 }
 @if (!string.IsNullOrWhiteSpace(_msgOk))
 {
-    <div class="alert alert-success">@_msgOk</div>
+    <div class="rrhh-msg-ok">@_msgOk</div>
 }
 
 <div class="card" style="padding:14px; margin-bottom:14px;">
@@ -54,12 +54,12 @@
 
     @if (_data is not null && _data.PrimaryKeyColumns.Count == 0)
     {
-        <div style="margin-top:10px; color:#b00020;"><b>La tabla no tiene llave primaria:</b> se muestra en modo lectura.</div>
+        <div class="rrhh-msg-error"><b>La tabla no tiene llave primaria:</b> se muestra en modo lectura.</div>
     }
 
     @if (_data is not null && _data.Table.Name.Equals("bitacora", StringComparison.OrdinalIgnoreCase))
     {
-        <div style="margin-top:10px; color:#b00020;"><b>rrhh.bitacora es de solo lectura</b> (no se permite editar ni eliminar).</div>
+        <div class="rrhh-msg-error"><b>rrhh.bitacora es de solo lectura</b>.</div>
     }
 </div>
 
@@ -77,7 +77,7 @@ else
                     {
                         <th>@c.Name</th>
                     }
-                    <th style="min-width:170px;" class="center">Acciones</th>
+                    <th style="min-width:110px;" class="center">Acciones</th>
                 </tr>
             </thead>
             <tbody>
@@ -105,7 +105,6 @@ else
                                 <!-- Guardar siempre disponible cuando hay permisos de edición.
                                      GuardarFila valida si realmente hay cambios. -->
                                 <button class="btn" @onclick="(() => GuardarFila(rowIndex))" disabled="@(!_canEdit)">Guardar</button>
-                                <button class="btn" @onclick="(() => EliminarFila(rowIndex))" disabled="@(!_canDelete)">Eliminar</button>
                             </td>
                         </tr>
                     }
@@ -162,11 +161,14 @@ else
             _username = auth.User.Identity?.Name ?? string.Empty;
         }
 
-        _tables = await TablaEditorService.GetTablesAsync();
+        _tables = (await TablaEditorService.GetTablesAsync())
+            .Where(t => !t.Name.Equals("bitacora", StringComparison.OrdinalIgnoreCase)
+                     && !t.Name.Equals("usuario", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
         if (_tables.Count > 0)
         {
-            // Se selecciona por defecto la primera tabla que no sea bitácora.
-            var first = _tables.FirstOrDefault(t => !t.Name.Equals("bitacora", StringComparison.OrdinalIgnoreCase)) ?? _tables[0];
+            var first = _tables[0];
             _tableKey = first.Display;
             await Reload();
         }
@@ -208,7 +210,7 @@ else
             var isBitacora = _data.Table.Name.Equals("bitacora", StringComparison.OrdinalIgnoreCase);
 
             _canEdit = hasPk && !isBitacora;
-            _canDelete = hasPk && !isBitacora;
+            _canDelete = false;
         }
         catch (Exception ex)
         {

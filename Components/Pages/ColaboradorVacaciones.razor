@@ -16,11 +16,11 @@
 
 @if (!string.IsNullOrWhiteSpace(_error))
 {
-    <div class="alert alert-danger">@_error</div>
+    <div class="rrhh-msg-error">@_error</div>
 }
 @if (!string.IsNullOrWhiteSpace(_ok))
 {
-    <div class="alert alert-success">@_ok</div>
+    <div class="rrhh-msg-ok">@_ok</div>
 }
 
 <div class="rrhh-card">
@@ -36,7 +36,7 @@
             <input type="date" class="form-control" @bind-value="_fechaFin" @bind-value:format="yyyy-MM-dd" />
         </div>
         <div class="rrhh-col-3">
-            <label class="form-label">Saldo disponible (hoy)</label>
+            <label class="form-label">Saldo disponible</label>
             <input class="form-control" value="@($"{_saldo} días")" readonly />
         </div>
         <div class="rrhh-col-3">
@@ -152,9 +152,7 @@
             return;
         }
 
-        // El saldo visible debe calcularse al día de hoy.
-        // No se deben mostrar meses futuros solo porque el usuario escogió una fecha de vacaciones lejana.
-        var (ok, err, saldo) = await VacacionesService.GetSaldoAsync(_username, DateTime.Today);
+        var (ok, err, saldo) = await VacacionesService.GetSaldoAsync(_username, _fechaInicio);
         if (!ok) _error = err;
         else _saldo = saldo;
     }
@@ -220,11 +218,6 @@
             var (ok, err, list) = await VacacionesService.GetMisVacacionesAsync(_username, _desde, _hasta, _estado);
             if (!ok) _error = err;
             else _list = list;
-
-            // Refresca también el saldo visible. Así, si una solicitud fue aprobada por admin
-            // mientras el colaborador tenía abierta esta pantalla, al pulsar "Cargar" verá
-            // inmediatamente el saldo actualizado.
-            await RefrescarSaldo();
         }
         finally
         {
