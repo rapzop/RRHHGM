@@ -901,7 +901,9 @@ WHERE i.Colaborador_idColaborador = @colabId
             var fechaIngreso = await GetFechaIngresoAsync(con, tx, colabId, cedula);
             var acumulados = CalcularDiasAcumulados(fechaIngreso, fechaCorte.Date);
             var usados = await GetDiasVacacionesUsadosAsync(con, tx, colabId, cedula, fechaCorte.Date);
-            return Math.Max(0, acumulados - usados);
+            var pendientes = await GetDiasVacacionesPendientesAsync(con, tx, colabId, cedula, fechaCorte.Date);
+
+            return Math.Max(0, acumulados - usados - pendientes);
         }
 
         private async Task<DateTime> GetFechaIngresoAsync(SqlConnection con, SqlTransaction? tx, int colabId, long cedula)
@@ -912,7 +914,10 @@ FROM rrhh.colaborador
 WHERE idColaborador = @id
   AND Persona_Cedula1 = @cedula;";
 
-            await using var cmd = new SqlCommand(sql, con, tx);
+            await using var cmd = tx is null
+                ? new SqlCommand(sql, con)
+                : new SqlCommand(sql, con, tx);
+
             cmd.Parameters.AddWithValue("@id", colabId);
             cmd.Parameters.AddWithValue("@cedula", cedula);
 
@@ -923,21 +928,57 @@ WHERE idColaborador = @id
             return Convert.ToDateTime(obj, _cr).Date;
         }
 
-        private async Task<int> GetDiasVacacionesUsadosAsync(SqlConnection con, SqlTransaction? tx, int colabId, long cedula, DateTime hastaFecha)
+        private async Task<int> GetDiasVacacionesUsadosAsync(SqlConnection con, SqlTransaction? tx, int colabId, long cedula, DateTime fechaCorte)
         {
-            const string sql = @"
-SELECT COALESCE(SUM(CantidadDias), 0)
-FROM rrhh.vacaciones
-WHERE Colaborador_idColaborador = @id
-  AND Colaborador_Persona_Cedula = @cedula
-  AND FechaInicio <= @hasta
-  AND (Estado = @estadoA OR Estado = 0x01);";
+            var y0 = new DateTime(fechaCorte.Year, 1, 1);
+            var y1 = y0.AddYears(1);
 
-            await using var cmd = new SqlCommand(sql, con, tx);
+            const string sql = @"
+SELECT COALESCE(SUM(v.CantidadDias),0)
+FROM rrhh.vacaciones v
+WHERE v.Colaborador_idColaborador = @id
+  AND v.Colaborador_Persona_Cedula = @cedula
+  AND v.fechaInicio >= @y0
+  AND v.fechaInicio < @y1
+  AND (v.Estado = @estadoA OR v.Estado = 0x01);";
+
+            await using var cmd = tx is null
+                ? new SqlCommand(sql, con)
+                : new SqlCommand(sql, con, tx);
+
             cmd.Parameters.AddWithValue("@id", colabId);
             cmd.Parameters.AddWithValue("@cedula", cedula);
-            cmd.Parameters.AddWithValue("@hasta", hastaFecha.Date);
+            cmd.Parameters.AddWithValue("@y0", y0);
+            cmd.Parameters.AddWithValue("@y1", y1);
             cmd.Parameters.Add("@estadoA", SqlDbType.Binary, 1).Value = EstadoAprobado;
+
+            var obj = await cmd.ExecuteScalarAsync();
+            return obj is null || obj is DBNull ? 0 : Convert.ToInt32(obj, _cr);
+        }
+
+        private async Task<int> GetDiasVacacionesPendientesAsync(SqlConnection con, SqlTransaction? tx, int colabId, long cedula, DateTime fechaCorte)
+        {
+            var y0 = new DateTime(fechaCorte.Year, 1, 1);
+            var y1 = y0.AddYears(1);
+
+            const string sql = @"
+SELECT COALESCE(SUM(v.CantidadDias),0)
+FROM rrhh.vacaciones v
+WHERE v.Colaborador_idColaborador = @id
+  AND v.Colaborador_Persona_Cedula = @cedula
+  AND v.FechaSolicitud >= @y0
+  AND v.FechaSolicitud < @y1
+  AND (v.Estado = @estadoP OR v.Estado = 0x00);";
+
+            await using var cmd = tx is null
+                ? new SqlCommand(sql, con)
+                : new SqlCommand(sql, con, tx);
+
+            cmd.Parameters.AddWithValue("@id", colabId);
+            cmd.Parameters.AddWithValue("@cedula", cedula);
+            cmd.Parameters.AddWithValue("@y0", y0);
+            cmd.Parameters.AddWithValue("@y1", y1);
+            cmd.Parameters.Add("@estadoP", SqlDbType.Binary, 1).Value = new[] { (byte)'P' };
 
             var obj = await cmd.ExecuteScalarAsync();
             return obj is null || obj is DBNull ? 0 : Convert.ToInt32(obj, _cr);
@@ -945,19 +986,37 @@ WHERE Colaborador_idColaborador = @id
 
         private static int CalcularDiasAcumulados(DateTime fechaIngreso, DateTime fechaCorte)
         {
+            // Misma regla que VacacionesService:
+            // - 1 día por cada mes del año actual.
+            // - El mes actual sí cuenta.
+            // - Si ingresó después del día 1, el mes de ingreso no cuenta.
+            // - Máximo 12 por año.
+
+            fechaIngreso = fechaIngreso.Date;
+            fechaCorte = fechaCorte.Date;
+
             if (fechaCorte < fechaIngreso)
                 return 0;
 
-            var yearStart = new DateTime(fechaCorte.Year, 1, 1);
-            var ini = fechaIngreso.Date < yearStart ? yearStart : fechaIngreso.Date;
-            var fin = fechaCorte.Date;
+            int primerMesQueCuenta;
 
-            if (fin < ini)
+            if (fechaIngreso.Year < fechaCorte.Year)
+            {
+                primerMesQueCuenta = 1;
+            }
+            else if (fechaIngreso.Year == fechaCorte.Year)
+            {
+                primerMesQueCuenta = fechaIngreso.Day == 1
+                    ? fechaIngreso.Month
+                    : fechaIngreso.Month + 1;
+            }
+            else
+            {
                 return 0;
+            }
 
-            var meses = (fin.Year - ini.Year) * 12 + (fin.Month - ini.Month);
-            if (fin.Day < ini.Day)
-                meses -= 1;
+            var ultimoMesQueCuenta = fechaCorte.Month;
+            var meses = ultimoMesQueCuenta - primerMesQueCuenta + 1;
 
             if (meses < 0) meses = 0;
             if (meses > 12) meses = 12;

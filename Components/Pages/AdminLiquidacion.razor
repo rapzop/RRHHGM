@@ -13,7 +13,7 @@
     <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;">
         <div style="min-width:320px;">
             <label><b>Colaborador</b></label><br />
-            <select @bind="SelectedKey" style="min-width:320px;">
+            <select @bind="SelectedKey" @bind:after="OnSelectedKeyChanged" style="min-width:320px;">
                 <option value="">-- Seleccionar --</option>
                 @foreach (var c in Colabs)
                 {
@@ -34,12 +34,12 @@
 
         <div>
             <label><b>Fecha liquidación</b></label><br />
-            <input type="date" @bind-value="FechaLiquidacion" @bind-value:format="yyyy-MM-dd" />
+            <input type="date" @bind-value="FechaLiquidacion" @bind-value:format="yyyy-MM-dd" @bind:after="OnFechaLiquidacionChanged" />
         </div>
 
         <div>
             <label><b>Vacaciones pendientes (días)</b></label><br />
-            <input type="number" min="0" step="1" @bind="VacacionesDias" style="width:120px;" />
+            <input type="number" min="0" step="1" @bind="VacacionesDias" readonly style="width:120px; background:#f8fafc;" />
         </div>
 
         <label style="display:flex; gap:8px; align-items:center; user-select:none; margin-bottom:2px;">
@@ -63,11 +63,11 @@
 
     @if (!string.IsNullOrWhiteSpace(MsgError))
     {
-        <div class="rrhh-msg-error">@MsgError</div>
+        <div class="rrhh-global-error">@MsgError</div>
     }
     @if (!string.IsNullOrWhiteSpace(MsgOk))
     {
-        <div class="rrhh-msg-ok">@MsgOk</div>
+        <div class="rrhh-global-ok">@MsgOk</div>
     }
 </div>
 
@@ -186,7 +186,7 @@
     protected override async Task OnInitializedAsync()
     {
         Tipos = await LiquidacionService.GetTiposAsync();
-        Colabs = await LiquidacionService.GetColaboradoresAsync(incluirInactivos: true);
+        Colabs = await LiquidacionService.GetColaboradoresAsync(incluirInactivos: false);
 
         if (Tipos.Count > 0)
             TipoId = Tipos[0].Id;
@@ -202,6 +202,41 @@
         if (!int.TryParse(parts[0], out var id)) return null;
         if (!long.TryParse(parts[1], out var ced)) return null;
         return (id, ced);
+    }
+
+    private async Task OnSelectedKeyChanged()
+    {
+        await CargarVacacionesDisponibles();
+        Calculo = null;
+        Historial = new();
+    }
+
+    private async Task OnFechaLiquidacionChanged()
+    {
+        await CargarVacacionesDisponibles();
+        Calculo = null;
+    }
+
+    private async Task CargarVacacionesDisponibles()
+    {
+        var k = ParseKey(SelectedKey);
+        if (k is null)
+        {
+            VacacionesDias = 0;
+            return;
+        }
+
+        try
+        {
+            VacacionesDias = await LiquidacionService.GetVacacionesDisponiblesAsync(
+                k.Value.colabId,
+                k.Value.cedula,
+                FechaLiquidacion);
+        }
+        catch
+        {
+            VacacionesDias = 0;
+        }
     }
 
     private string D(DateTime d) => d.ToString("dd/MM/yyyy", _cr);

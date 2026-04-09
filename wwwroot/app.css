@@ -1,3 +1,24 @@
+
+.rrhh-global-error {
+    color: #b91c1c;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: 12px;
+    padding: .8rem 1rem;
+    margin: 1rem 0;
+    font-weight: 600;
+}
+
+.rrhh-global-ok {
+    color: #166534;
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    border-radius: 12px;
+    padding: .8rem 1rem;
+    margin: 1rem 0;
+    font-weight: 600;
+}
+
 /* =========================================================
    RRHHGM - app.css (limpio)
    - Incluye: layout (MainLayout), NavMenu, Login
@@ -353,6 +374,9 @@ a {
 .asistencia-alert {
     margin-top: 12px;
     border-radius: 12px;
+    padding: .8rem 1rem;
+    border: 1px solid transparent;
+    font-weight: 600;
 }
 
 .asistencia-hint {
@@ -486,13 +510,21 @@ a {
 }
 
     .asistencia-alert.ok {
-        background: rgba(46, 204, 113, .15);
-        border-color: rgba(46, 204, 113, .30);
+        color: #166534;
+        background: #f0fdf4;
+        border-color: #bbf7d0;
     }
 
     .asistencia-alert.err {
-        background: rgba(231, 76, 60, .15);
-        border-color: rgba(231, 76, 60, .30);
+        color: #b91c1c;
+        background: #fef2f2;
+        border-color: #fecaca;
+    }
+
+    .asistencia-alert.info {
+        color: #92400e;
+        background: #fffbeb;
+        border-color: #fde68a;
     }
 
 .asistencia-actions {
@@ -1173,6 +1205,7 @@ a {
             text-align: center;
             white-space: nowrap;
         }
+
 .nomina-table {
     width: 100%;
     border-collapse: separate;
@@ -2133,8 +2166,12 @@ a {
     justify-content: flex-end;
 }
 
-
-
-
-
-
+.rrhh-global-error {
+    color: #b91c1c;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: 12px;
+    padding: .8rem 1rem;
+    margin: 1rem 0;
+    font-weight: 600;
+}

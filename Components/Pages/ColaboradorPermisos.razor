@@ -8,11 +8,11 @@
 
 @if (!string.IsNullOrWhiteSpace(MsgOk))
 {
-    <div class="rrhh-msg-ok">@MsgOk</div>
+    <div class="rrhh-global-ok">@MsgOk</div>
 }
 @if (!string.IsNullOrWhiteSpace(MsgError))
 {
-    <div class="rrhh-msg-error">@MsgError</div>
+    <div class="rrhh-global-error">@MsgError</div>
 }
 
 <div style="border:1px solid #e6e6e6; border-radius:10px; padding:12px; margin-bottom:16px;">
@@ -55,7 +55,7 @@
 
             <div>
                 <label><b>Hora inicio</b></label><br />
-                <input type="time" @bind-value="HoraInicio" @bind-value:format="HH:mm" step="60" min="08:00" max="17:00" />
+                <input type="time" value="@HoraInicioTexto" @onchange="OnHoraInicioChanged" step="60" min="08:00" max="17:00" />
             </div>
         }
         else
@@ -161,7 +161,7 @@
 
     private DateTime FechaUnica = DateTime.Today;
     private int Horas = 3;
-    private TimeOnly HoraInicio = new(8, 0);
+    private string HoraInicioTexto = "08:00";
 
     private DateTime FechaInicio = DateTime.Today;
     private DateTime FechaFinaliza = DateTime.Today;
@@ -208,6 +208,11 @@
             TipoPermisoId = Tipos[0].IdPermiso;
     }
 
+    private void OnHoraInicioChanged(ChangeEventArgs e)
+    {
+        HoraInicioTexto = e.Value?.ToString() ?? "08:00";
+    }
+
     private async Task CrearSolicitud()
     {
         MsgOk = null;
@@ -221,7 +226,11 @@
 
         if (EsPorHoras)
         {
-            var hora = HoraInicio.ToTimeSpan();
+            if (!TimeSpan.TryParse(HoraInicioTexto, out var hora))
+            {
+                MsgError = "Debe seleccionar una hora válida.";
+                return;
+            }
 
             var (ok, err) = await PermisoService.CrearSolicitudAsync(
                 username: UserName,

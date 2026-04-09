@@ -8,64 +8,33 @@
 @inject UsuariosService UsuariosService
 @inject ConsultasReportesService ConsultasService
 
-<div class="rrhh-page-head">
-    <h3 class="mb-1">Usuarios / Empleados</h3>
-    <div class="text-muted">Crear empleados completos (persona + colaborador + usuario) y acciones básicas de administración.</div>
-</div>
-
-<div class="rrhh-toolbar">
-    <button class="btn btn-sm @(Tab == "crear" ? "btn-primary" : "btn-outline-primary")" @onclick='@(() => Tab = "crear")'>➕ Crear empleado</button>
-    <button class="btn btn-sm @(Tab == "reset" ? "btn-primary" : "btn-outline-primary")" @onclick='@(() => Tab = "reset")'>🔑 Reset contraseña</button>
-    <button class="btn btn-sm @(Tab == "horario" ? "btn-primary" : "btn-outline-primary")" @onclick='@(() => Tab = "horario")'>🗓️ Generar horario</button>
-</div>
-
-@if (!string.IsNullOrWhiteSpace(MsgError))
-{
-    <div class="rrhh-global-error">@MsgError</div>
-}
-@if (!string.IsNullOrWhiteSpace(MsgOk))
-{
-    <div class="alert alert-success py-2">@MsgOk</div>
-}
-
 <style>
-    .crear-empleado-grid {
+    .usuarios-grid {
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 1rem;
     }
 
-    .crear-empleado-full {
-        grid-column: 1 / -1;
-    }
-
-    .crear-card {
+    .usuarios-card {
         border: 1px solid #dfe3e8;
-        border-radius: 14px;
-        padding: 1rem;
-        background: #fff;
+        border-radius: 16px;
+        padding: 1rem 1.15rem;
+        background: #ffffff;
         box-shadow: 0 1px 4px rgba(0,0,0,.04);
     }
 
-    .crear-card-title {
+        .usuarios-card h5 {
+            margin: 0 0 1rem 0;
+            font-weight: 800;
+            color: #0f172a;
+        }
+
+    .usuarios-grid .form-label {
         font-weight: 700;
-        margin-bottom: .75rem;
-        color: #1f2937;
+        margin-bottom: .35rem;
     }
 
-    .crear-subgrid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: .85rem;
-    }
-
-    .crear-subgrid-1 {
-        display: grid;
-        grid-template-columns: 1fr;
-        gap: .85rem;
-    }
-
-    .crear-actions {
+    .usuarios-actions {
         display: flex;
         gap: .75rem;
         justify-content: flex-end;
@@ -73,95 +42,116 @@
         margin-top: 1rem;
     }
 
-    .rrhh-global-error {
+    .usuarios-global-error {
         color: #b91c1c;
         background: #fef2f2;
         border: 1px solid #fecaca;
-        border-radius: 10px;
-        padding: .75rem 1rem;
-        margin-bottom: 1rem;
+        border-radius: 12px;
+        padding: .8rem 1rem;
+        margin: 1rem 0;
         font-weight: 600;
     }
 
-    .rrhh-field-error {
+    .usuarios-global-ok {
+        color: #166534;
+        background: #f0fdf4;
+        border: 1px solid #bbf7d0;
+        border-radius: 12px;
+        padding: .8rem 1rem;
+        margin: 1rem 0;
+        font-weight: 600;
+    }
+
+    .usuarios-field-error {
         color: #b91c1c;
         font-size: .85rem;
         margin-top: .25rem;
         font-weight: 600;
     }
 
-    .rrhh-input-error {
+    .usuarios-input-error {
         border: 1px solid #dc2626 !important;
-        box-shadow: 0 0 0 0.08rem rgba(220,38,38,.15);
+        box-shadow: 0 0 0 .08rem rgba(220,38,38,.15);
     }
 
     @@media (max-width: 991px) {
-        .crear-empleado-grid,
-        .crear-subgrid {
+        .usuarios-grid {
             grid-template-columns: 1fr;
         }
     }
 </style>
 
+<div class="rrhh-page-head">
+    <h3 class="mb-1">Usuarios</h3>
+    <div class="text-muted">Crear empleados completos (persona + colaborador + usuario) y acciones básicas de administración.</div>
+</div>
+
+<div class="rrhh-toolbar mb-3">
+    <button class="btn btn-sm @(Tab == "crear" ? "btn-primary" : "btn-outline-primary")" @onclick='@(() => Tab = "crear")'>➕ Crear empleado</button>
+    <button class="btn btn-sm @(Tab == "reset" ? "btn-primary" : "btn-outline-primary")" @onclick='@(() => Tab = "reset")'>🔑 Reset contraseña</button>
+    <button class="btn btn-sm @(Tab == "horario" ? "btn-primary" : "btn-outline-primary")" @onclick='@(() => Tab = "horario")'>🗓️ Generar horario</button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(MsgError))
+{
+    <div class="usuarios-global-error">@MsgError</div>
+}
+@if (!string.IsNullOrWhiteSpace(MsgOk))
+{
+    <div class="usuarios-global-ok">@MsgOk</div>
+}
+
 @if (Tab == "crear")
 {
     <div class="rrhh-card">
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-            <div>
-                <h4 class="mb-0">Crear empleado</h4>
-            </div>
-        </div>
+        <h4 class="mb-3">Crear empleado</h4>
 
-        <div class="crear-empleado-grid">
+        <div class="usuarios-grid">
+            <div class="usuarios-card">
+                <h5>Datos personales y contacto</h5>
 
-            <div class="crear-card">
-                <div class="crear-card-title">Datos personales y contacto</div>
-
-                <div class="crear-subgrid">
-                    <div>
-                        <label class="form-label fw-bold">Cédula</label>
-                        <input class="form-control @(string.IsNullOrWhiteSpace(CedulaError) ? "" : "rrhh-input-error")"
-                               type="number"
-                               min="100000000" max="999999999999"
-                               @bind="Nuevo.Cedula"
+                <div class="row g-3">
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Cédula</label>
+                        <input class="form-control @(string.IsNullOrWhiteSpace(CedulaError) ? "" : "usuarios-input-error")"
+                               type="text"
+                               inputmode="numeric"
+                               maxlength="12"
+                               value="@CedulaTexto"
                                @oninput="OnCedulaInput" />
-
                         @if (!string.IsNullOrWhiteSpace(CedulaError))
                         {
-                            <div class="rrhh-field-error">@CedulaError</div>
+                            <div class="usuarios-field-error">@CedulaError</div>
                         }
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Fecha nacimiento</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Fecha nacimiento</label>
                         <input class="form-control" type="date" @bind-value="Nuevo.FechaNacimiento" @bind-value:format="yyyy-MM-dd" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Nombre</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Nombre</label>
                         <input class="form-control" @bind="Nuevo.Nombre" @oninput="OnNombreInputNombre" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Apellido 1</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Apellido 1</label>
                         <input class="form-control" @bind="Nuevo.Apellido1" @oninput="OnNombreInputApellido1" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Apellido 2</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Apellido 2</label>
                         <input class="form-control" @bind="Nuevo.Apellido2" @oninput="OnNombreInputApellido2" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Correo</label>
-                        <input class="form-control" type="email"
-                               @bind="Nuevo.Correo"
-                               pattern="@EmailPattern"
-                               placeholder="ejemplo@correo.com" />
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Correo</label>
+                        <input class="form-control" type="email" @bind="Nuevo.Correo" pattern="@EmailPattern" placeholder="ejemplo@correo.com" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Tipo correo</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Tipo correo</label>
                         <select class="form-select" @bind="Nuevo.TipoCorreoId">
                             <option value="0">-- Seleccionar --</option>
                             @foreach (var t in TiposCorreo)
@@ -171,24 +161,18 @@
                         </select>
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Teléfono</label>
-                        <input class="form-control" inputmode="numeric" @bind="Nuevo.Telefono" maxlength="8"
-                               pattern="^\d{8}$"
-                               title="Debe tener exactamente 8 números"
-                               @oninput="OnTelefonoInput" />
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Teléfono</label>
+                        <input class="form-control" inputmode="numeric" @bind="Nuevo.Telefono" maxlength="8" @oninput="OnTelefonoInput" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Teléfono emergencia</label>
-                        <input class="form-control" inputmode="numeric" @bind="Nuevo.TelefonoEmergencia" maxlength="8"
-                               pattern="^\d{8}$"
-                               title="Debe tener exactamente 8 números"
-                               @oninput="OnTelefonoEmergenciaInput" />
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Teléfono emergencia</label>
+                        <input class="form-control" inputmode="numeric" @bind="Nuevo.TelefonoEmergencia" maxlength="8" @oninput="OnTelefonoEmergenciaInput" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Tipo teléfono</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Tipo teléfono</label>
                         <select class="form-select" @bind="Nuevo.TipoTelefonoId">
                             <option value="0">-- Seleccionar --</option>
                             @foreach (var t in TiposTelefono)
@@ -200,12 +184,12 @@
                 </div>
             </div>
 
-            <div class="crear-card">
-                <div class="crear-card-title">Dirección y datos laborales</div>
+            <div class="usuarios-card">
+                <h5>Dirección y datos laborales</h5>
 
-                <div class="crear-subgrid">
-                    <div>
-                        <label class="form-label fw-bold">Provincia</label>
+                <div class="row g-3">
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Provincia</label>
                         <select class="form-select" @bind="ProvinciaIdSel" @bind:after="OnProvinciaChanged">
                             <option value="0">-- Seleccionar --</option>
                             @foreach (var p in Provincias)
@@ -215,8 +199,8 @@
                         </select>
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Cantón</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Cantón</label>
                         <select class="form-select" @bind="CantonIdSel" @bind:after="OnCantonChanged" disabled="@(ProvinciaIdSel <= 0)">
                             <option value="0">-- Seleccionar --</option>
                             @foreach (var c in Cantones)
@@ -226,8 +210,8 @@
                         </select>
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Distrito</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Distrito</label>
                         <select class="form-select" @bind="Nuevo.DistritoId" disabled="@(CantonIdSel <= 0)">
                             <option value="0">-- Seleccionar --</option>
                             @foreach (var d in Distritos)
@@ -237,23 +221,23 @@
                         </select>
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Dirección exacta</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Dirección exacta</label>
                         <input class="form-control" @bind="Nuevo.DireccionExacta" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Fecha ingreso</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Fecha ingreso</label>
                         <input class="form-control" type="date" min="@HoyIso" @bind-value="Nuevo.FechaIngreso" @bind-value:format="yyyy-MM-dd" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Salario mensual ₡</label>
-                        <input class="form-control" type="number" step="1" min="250000" max="2000000" @bind="Nuevo.SalarioMensual" />
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Salario mensual ₡</label>
+                        <input class="form-control" type="number" step="1" min="350000" max="4000000" @bind="Nuevo.SalarioMensual" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Departamento</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Departamento</label>
                         <select class="form-select" @bind="Nuevo.DepartamentoId">
                             <option value="0">-- Seleccionar --</option>
                             @foreach (var d in Departamentos)
@@ -263,8 +247,8 @@
                         </select>
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Puesto</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Puesto</label>
                         <select class="form-select" @bind="Nuevo.PuestoId">
                             <option value="0">-- Seleccionar --</option>
                             @foreach (var p in Puestos)
@@ -276,17 +260,17 @@
                 </div>
             </div>
 
-            <div class="crear-card">
-                <div class="crear-card-title">Cuenta de acceso</div>
+            <div class="usuarios-card">
+                <h5>Cuenta de acceso</h5>
 
-                <div class="crear-subgrid-1">
-                    <div>
-                        <label class="form-label fw-bold">Nombre de usuario</label>
+                <div class="row g-3">
+                    <div class="col-12">
+                        <label class="form-label">Nombre de usuario</label>
                         <input class="form-control" pattern="[A-Za-z0-9]+" @bind="Nuevo.NombreUsuario" @oninput="OnUsernameInput" placeholder="Solo letras y números" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Rol</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Rol</label>
                         <select class="form-select" @bind="Nuevo.RolId">
                             <option value="0">-- Seleccionar --</option>
                             @foreach (var r in Roles)
@@ -296,28 +280,25 @@
                         </select>
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Contraseña</label>
-                        <input class="form-control" type="password" @bind="Nuevo.Contrasena" />
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Contraseña</label>
+                        <input class="form-control" type="password" minlength="6" @bind="Nuevo.Contrasena" />
                     </div>
 
-                    <div>
-                        <label class="form-label fw-bold">Confirmar</label>
-                        <input class="form-control" type="password" @bind="Confirmar" />
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">Confirmar</label>
+                        <input class="form-control" type="password" minlength="6" @bind="Confirmar" />
                     </div>
                 </div>
             </div>
 
-            <div class="crear-card">
-                <div class="crear-card-title">Acciones</div>
-
-
-                <div class="crear-actions">
+            <div class="usuarios-card">
+                <h5>Acciones</h5>
+                <div class="usuarios-actions">
                     <button class="btn btn-primary" @onclick="CrearEmpleado">Crear empleado</button>
                     <button class="btn btn-outline-secondary" @onclick="ResetForm">Limpiar formulario</button>
                 </div>
             </div>
-
         </div>
     </div>
 }
@@ -334,7 +315,7 @@
             </div>
             <div class="col-12 col-md-4">
                 <label class="form-label fw-bold">Nueva contraseña</label>
-                <input class="form-control" type="password" @bind="ResetPass" />
+                <input class="form-control" type="password" minlength="6" @bind="ResetPass" />
             </div>
             <div class="col-12 col-md-4">
                 <button class="btn btn-primary w-100" @onclick="ResetPassword">Actualizar</button>
@@ -405,6 +386,7 @@
     private string? MsgError;
     private string? MsgOk;
     private string? CedulaError;
+    private string CedulaTexto = string.Empty;
 
     // catálogos
     private List<IdNombreDto> Departamentos = new();
@@ -476,11 +458,13 @@
 
     private void OnCedulaInput(ChangeEventArgs e)
     {
-        var txt = (e.Value?.ToString() ?? string.Empty);
+        var txt = (e.Value?.ToString() ?? string.Empty).Trim();
         txt = new string(txt.Where(char.IsDigit).ToArray());
 
         if (txt.Length > 12)
             txt = txt[..12];
+
+        CedulaTexto = txt;
 
         if (long.TryParse(txt, out var n))
             Nuevo.Cedula = n;
@@ -490,33 +474,85 @@
         if (string.IsNullOrWhiteSpace(txt))
             CedulaError = "La cédula es obligatoria.";
         else if (txt.Length < 9)
-            CedulaError = "La cédula debe tener al menos 9 dígitos.";
+            CedulaError = "Cédula inválida.";
         else
             CedulaError = null;
     }
 
     private void OnTelefonoInput(ChangeEventArgs e)
     {
-        var txt = (e.Value?.ToString() ?? string.Empty);
-        txt = new string(txt.Where(char.IsDigit).ToArray());
-        Nuevo.Telefono = txt;
-        if (!System.Text.RegularExpressions.Regex.IsMatch(Nuevo.Telefono ?? "", @"^\d{8}$"))
+        var raw = (e.Value?.ToString() ?? string.Empty).Trim();
+        var soloDigitos = new string(raw.Where(char.IsDigit).ToArray());
+        if (soloDigitos.Length > 8) soloDigitos = soloDigitos[..8];
+
+        Nuevo.Telefono = soloDigitos;
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            MsgError = null;
+            return;
+        }
+
+        if (raw.Any(ch => !char.IsDigit(ch)))
+        {
+            MsgError = "El teléfono solo puede contener números.";
+            return;
+        }
+
+        if (soloDigitos.Length != 8)
         {
             MsgError = "El teléfono debe tener exactamente 8 números.";
             return;
         }
+
+        if (soloDigitos.StartsWith("1") || soloDigitos.StartsWith("3") || soloDigitos.StartsWith("9"))
+        {
+            MsgError = "El teléfono no puede iniciar con 1, 3 o 9.";
+            return;
+        }
+
+        if (MsgError == "El teléfono solo puede contener números." ||
+            MsgError == "El teléfono debe tener exactamente 8 números." ||
+            MsgError == "El teléfono no puede iniciar con 1, 3 o 9.")
+            MsgError = null;
     }
 
     private void OnTelefonoEmergenciaInput(ChangeEventArgs e)
     {
-        var txt = (e.Value?.ToString() ?? string.Empty);
-        txt = new string(txt.Where(char.IsDigit).ToArray());
-        Nuevo.TelefonoEmergencia = txt;
-        if (!System.Text.RegularExpressions.Regex.IsMatch(Nuevo.TelefonoEmergencia ?? "", @"^\d{8}$"))
+        var raw = (e.Value?.ToString() ?? string.Empty).Trim();
+        var soloDigitos = new string(raw.Where(char.IsDigit).ToArray());
+        if (soloDigitos.Length > 8) soloDigitos = soloDigitos[..8];
+
+        Nuevo.TelefonoEmergencia = soloDigitos;
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            MsgError = null;
+            return;
+        }
+
+        if (raw.Any(ch => !char.IsDigit(ch)))
+        {
+            MsgError = "El teléfono de emergencia solo puede contener números.";
+            return;
+        }
+
+        if (soloDigitos.Length != 8)
         {
             MsgError = "El teléfono de emergencia debe tener exactamente 8 números.";
             return;
         }
+
+        if (soloDigitos.StartsWith("1") || soloDigitos.StartsWith("3") || soloDigitos.StartsWith("9"))
+        {
+            MsgError = "El teléfono de emergencia no puede iniciar con 1, 3 o 9.";
+            return;
+        }
+
+        if (MsgError == "El teléfono de emergencia solo puede contener números." ||
+            MsgError == "El teléfono de emergencia debe tener exactamente 8 números." ||
+            MsgError == "El teléfono de emergencia no puede iniciar con 1, 3 o 9.")
+            MsgError = null;
     }
 
     private static string QuitarDigitos(string s) => new string((s ?? string.Empty).Where(ch => !char.IsDigit(ch)).ToArray());
@@ -557,6 +593,12 @@
             return;
         }
 
+        if (string.IsNullOrWhiteSpace(Nuevo.Contrasena) || Nuevo.Contrasena.Trim().Length < 6)
+        {
+            MsgError = "La contraseña debe tener al menos 6 caracteres.";
+            return;
+        }
+
         if (Nuevo.Contrasena != Confirmar)
         {
             MsgError = "La contraseña y la confirmación no coinciden.";
@@ -583,6 +625,7 @@
         MsgError = null;
         MsgOk = null;
         CedulaError = null;
+        CedulaTexto = string.Empty;
 
         Nuevo = new EmpleadoCreateDto
         {
@@ -603,6 +646,12 @@
     {
         MsgError = null;
         MsgOk = null;
+
+        if (string.IsNullOrWhiteSpace(ResetPass) || ResetPass.Trim().Length < 6)
+        {
+            MsgError = "La contraseña debe tener al menos 6 caracteres.";
+            return;
+        }
 
         var (ok, err) = await UsuariosService.ResetPasswordAsync(ResetUser, ResetPass);
         if (!ok)

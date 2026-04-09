@@ -12,16 +12,12 @@
     <div class="rrhh-page-header">
         <div>
             <h3 class="rrhh-title">Incapacidades (Colaborador)</h3>
-            @if (!string.IsNullOrWhiteSpace(_debug))
-            {
-                <div class="rrhh-debug">@_debug</div>
-            }
         </div>
     </div>
 
     @if (!string.IsNullOrWhiteSpace(_msg))
     {
-        <div class="@(_ok ? "rrhh-msg-ok" : "rrhh-msg-error") rrhh-alert">@_msg</div>
+        <div class="@(_ok ? "rrhh-global-ok" : "rrhh-global-error") rrhh-alert">@_msg</div>
     }
 
     <div class="rrhh-card rrhh-mb">
@@ -166,7 +162,6 @@
     private string? _msg;
     private bool _ok;
     private bool _busy;
-    private string? _debug;
 
     // Form
     private DateTime _fechaInicio = DateTime.Today;
@@ -190,7 +185,6 @@
     {
         var auth = await AuthState.GetAuthenticationStateAsync();
         _username = auth.User?.Identity?.Name;
-        _debug = $"Debug: Init username='{_username}'";
 
         var tiposRes = await IncSvc.GetTiposIncapacidadAsync();
         if (tiposRes.Ok)

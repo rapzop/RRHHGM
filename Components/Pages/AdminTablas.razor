@@ -15,11 +15,11 @@
 
 @if (!string.IsNullOrWhiteSpace(_msgError))
 {
-    <div class="rrhh-msg-error">@_msgError</div>
+    <div class="rrhh-global-error">@_msgError</div>
 }
 @if (!string.IsNullOrWhiteSpace(_msgOk))
 {
-    <div class="rrhh-msg-ok">@_msgOk</div>
+    <div class="rrhh-global-ok">@_msgOk</div>
 }
 
 <div class="card" style="padding:14px; margin-bottom:14px;">
@@ -54,12 +54,12 @@
 
     @if (_data is not null && _data.PrimaryKeyColumns.Count == 0)
     {
-        <div class="rrhh-msg-error"><b>La tabla no tiene llave primaria:</b> se muestra en modo lectura.</div>
+        <div class="rrhh-global-error"><b>La tabla no tiene llave primaria:</b> se muestra en modo lectura.</div>
     }
 
     @if (_data is not null && _data.Table.Name.Equals("bitacora", StringComparison.OrdinalIgnoreCase))
     {
-        <div class="rrhh-msg-error"><b>rrhh.bitacora es de solo lectura</b>.</div>
+        <div class="rrhh-global-error"><b>rrhh.bitacora es de solo lectura</b>.</div>
     }
 </div>
 
@@ -130,7 +130,7 @@ else
     private List<RowVm> _rows = new();
 
     private bool _canEdit;
-    private bool _canDelete;
+    
 
     private string? _msgError;
     private string? _msgOk;
@@ -210,7 +210,7 @@ else
             var isBitacora = _data.Table.Name.Equals("bitacora", StringComparison.OrdinalIgnoreCase);
 
             _canEdit = hasPk && !isBitacora;
-            _canDelete = false;
+           
         }
         catch (Exception ex)
         {

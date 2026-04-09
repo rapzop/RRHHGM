@@ -13,7 +13,7 @@
 
     @if (!string.IsNullOrWhiteSpace(_msg))
     {
-        <div class="alert @_msgClass rrhh-alert">@_msg</div>
+        <div class="@_msgClass rrhh-alert">@_msg</div>
     }
 
     <div class="rrhh-card rrhh-mb">
@@ -119,7 +119,7 @@
     private string _estado = "Pendiente";
 
     private string _msg = string.Empty;
-    private string _msgClass = "alert-info";
+    private string _msgClass = "rrhh-global-error";
 
     private List<IncapacidadesService.IncapacidadAdminRowDto> _list = new();
 
@@ -134,7 +134,7 @@
 
         if (_hasta.Date < _desde.Date)
         {
-            _msgClass = "alert-warning";
+            _msgClass = "rrhh-global-error";
             _msg = "La fecha Hasta no puede ser menor a la fecha Desde.";
             _list = new();
             return;
@@ -143,7 +143,7 @@
         var res = await IncSvc.GetIncapacidadesAdminAsync(_desde, _hasta, _estado);
         if (!res.Ok)
         {
-            _msgClass = "alert-danger";
+            _msgClass = "rrhh-global-error";
             _msg = res.Error ?? "Error cargando incapacidades.";
             _list = new();
             return;
@@ -157,12 +157,12 @@
         var res = await IncSvc.AprobarAsync(x.ColabId, x.Cedula, x.FechaInicio);
         if (!res.Ok)
         {
-            _msgClass = "alert-danger";
+            _msgClass = "rrhh-global-error";
             _msg = res.Error ?? "No se pudo aprobar.";
             return;
         }
 
-        _msgClass = "alert-success";
+        _msgClass = "rrhh-global-ok";
         _msg = "Incapacidad aprobada.";
         await CargarAsync();
     }
@@ -172,12 +172,12 @@
         var res = await IncSvc.RechazarAsync(x.ColabId, x.Cedula, x.FechaInicio);
         if (!res.Ok)
         {
-            _msgClass = "alert-danger";
+            _msgClass = "rrhh-global-error";
             _msg = res.Error ?? "No se pudo rechazar.";
             return;
         }
 
-        _msgClass = "alert-success";
+        _msgClass = "rrhh-global-ok";
         _msg = "Incapacidad rechazada.";
         await CargarAsync();
     }

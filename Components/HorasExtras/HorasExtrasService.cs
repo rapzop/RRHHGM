@@ -225,9 +225,9 @@ WHERE s.name = 'rrhh'
         var hoy = DateTime.Today;
 
         //if (fecha > DateTime.Today)
-        // return "No se pueden solicitar horas extras para una fecha futura ");
+        // return (false, "No se pueden solicitar horas extras para una fecha futura (mañana o más).");
 
-        // " se restringe a 4 semanas (28 días)
+        // "hace un mes (no debe)" -> se restringe a 4 semanas (28 días)
         if (fecha < DateTime.Today.AddDays(-28))
             return (false, "No se pueden solicitar horas extras de fechas mayores a 4 semanas.");
 
@@ -606,7 +606,7 @@ WHERE [{_horColabIdCol}] = @colabId
         }
 
         if (total <= TimeSpan.Zero)
-            return (false, 0, "La marca del colaborador es inválida (tiempo trabajado <= 0).");
+            return (false, 0, "No hay una marca de asistencia válida para calcular horas extra en esa fecha.");
 
         // Regla de negocio:
         // - Jornada estándar: 8 horas efectivas.

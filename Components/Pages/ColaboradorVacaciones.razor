@@ -7,20 +7,14 @@
 
 <div class="rrhh-title">Vacaciones (Colaborador)</div>
 
-@if (!string.IsNullOrWhiteSpace(_debug))
-{
-    <div class="rrhh-card" style="padding:10px 12px;">
-        <span class="rrhh-subtle"><b>Debug:</b> @_debug</span>
-    </div>
-}
 
 @if (!string.IsNullOrWhiteSpace(_error))
 {
-    <div class="rrhh-msg-error">@_error</div>
+    <div class="rrhh-global-error">@_error</div>
 }
 @if (!string.IsNullOrWhiteSpace(_ok))
 {
-    <div class="rrhh-msg-ok">@_ok</div>
+    <div class="rrhh-global-ok">@_ok</div>
 }
 
 <div class="rrhh-card">
@@ -122,7 +116,6 @@
 
     private string? _error;
     private string? _ok;
-    private string? _debug;
 
     private DateTime _fechaInicio = DateTime.Today;
     private DateTime _fechaFin = DateTime.Today;
@@ -139,7 +132,6 @@
         var auth = await AuthenticationStateProvider.GetAuthenticationStateAsync();
         _username = auth.User?.Identity?.Name ?? "";
 
-        _debug = $"Init: username='{_username}'";
         await RefrescarSaldo();
         await Cargar(clearMessages: false);
     }
@@ -164,7 +156,6 @@
 
         _busy = true;
         _btnEnviar = "Enviando...";
-        _debug = $"Click Enviar: user='{_username}', ini={_fechaInicio:yyyy-MM-dd}, fin={_fechaFin:yyyy-MM-dd}";
 
         try
         {
@@ -174,12 +165,10 @@
             if (!ok)
             {
                 _error = err;
-                _debug += $" | Resultado=FALLÓ: {err}";
             }
             else
             {
                 _ok = "Solicitud enviada.";
-                _debug += " | Resultado=OK";
             }
 
             await RefrescarSaldo();
@@ -191,7 +180,6 @@
         catch (Exception ex)
         {
             _error = ex.ToString();
-            _debug += $" | EX: {ex.Message}";
         }
         finally
         {
